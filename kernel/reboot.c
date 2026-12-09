@@ -18,6 +18,10 @@
 #include <linux/uaccess.h>
 #include <linux/workqueue.h>
 #include <linux/moduleparam.h>
+#include <linux/atomic.h>
+#include <linux/jiffies.h>
+#include <linux/percpu.h>
+#include <linux/timer.h>
 
 /*
  * this indicates whether you can reboot with ctrl-alt-del: the default is yes
@@ -604,27 +608,39 @@ __setup("reboot=", reboot_setup);
 static int reboot_after;
 module_param(reboot_after, int, 0644);
 
-static void reboot_after_fn(struct work_struct *work)
+static atomic_t reboot_after_fired = ATOMIC_INIT(0);
+
+/* Runs from the timer softirq; the first timer to expire performs the restart. */
+static void reboot_after_fn(struct timer_list *t)
 {
-	if (reboot_after > 0) {
-		pr_emerg("reboot_after: %d s elapsed, restarting\n", reboot_after);
+	int seconds = READ_ONCE(reboot_after);
+
+	if (seconds > 0 && !atomic_xchg(&reboot_after_fired, 1)) {
+		pr_emerg("reboot_after: %d s elapsed, restarting\n", seconds);
 		emergency_restart();
 	}
 }
-static DEFINE_PER_CPU(struct delayed_work, reboot_after_work);
+static DEFINE_PER_CPU(struct timer_list, reboot_after_timer);
 
-/* One timer per CPU: a CPU that never returns from a firmware call cannot hold the restart back. */
+/*
+ * One pinned timer per online CPU: a CPU that never returns from a firmware
+ * call, or a CPU spinning with preemption off, cannot hold the restart back.
+ */
 static int __init reboot_after_init(void)
 {
+	int seconds = READ_ONCE(reboot_after);
+	unsigned long delay;
 	int cpu;
 
-	if (reboot_after <= 0)
+	if (seconds <= 0)
 		return 0;
+	delay = min_t(unsigned long, (unsigned long)seconds * HZ, MAX_JIFFY_OFFSET);
 	for_each_online_cpu(cpu) {
-		struct delayed_work *w = &per_cpu(reboot_after_work, cpu);
+		struct timer_list *t = &per_cpu(reboot_after_timer, cpu);
 
-		INIT_DELAYED_WORK(w, reboot_after_fn);
-		schedule_delayed_work_on(cpu, w, reboot_after * HZ);
+		timer_setup(t, reboot_after_fn, TIMER_PINNED);
+		t->expires = jiffies + delay;
+		add_timer_on(t, cpu);
 	}
 	return 0;
 }

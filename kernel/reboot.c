@@ -19,6 +19,7 @@
 #include <linux/workqueue.h>
 #include <linux/moduleparam.h>
 #include <linux/atomic.h>
+#include <linux/cpu.h>
 #include <linux/jiffies.h>
 #include <linux/percpu.h>
 #include <linux/timer.h>
@@ -610,7 +611,10 @@ module_param(reboot_after, int, 0644);
 
 static atomic_t reboot_after_fired = ATOMIC_INIT(0);
 
-/* Runs from the timer softirq; the first timer to expire performs the restart. */
+/*
+ * Runs from the timer softirq. The first timer to expire performs the restart;
+ * the others return, since concurrent emergency restarts race in the reset path.
+ */
 static void reboot_after_fn(struct timer_list *t)
 {
 	int seconds = READ_ONCE(reboot_after);
@@ -634,7 +638,11 @@ static int __init reboot_after_init(void)
 
 	if (seconds <= 0)
 		return 0;
-	delay = min_t(unsigned long, (unsigned long)seconds * HZ, MAX_JIFFY_OFFSET);
+	if ((unsigned long)seconds > MAX_JIFFY_OFFSET / HZ)
+		delay = MAX_JIFFY_OFFSET;
+	else
+		delay = (unsigned long)seconds * HZ;
+	get_online_cpus();
 	for_each_online_cpu(cpu) {
 		struct timer_list *t = &per_cpu(reboot_after_timer, cpu);
 
@@ -642,6 +650,7 @@ static int __init reboot_after_init(void)
 		t->expires = jiffies + delay;
 		add_timer_on(t, cpu);
 	}
+	put_online_cpus();
 	return 0;
 }
 core_initcall(reboot_after_init);

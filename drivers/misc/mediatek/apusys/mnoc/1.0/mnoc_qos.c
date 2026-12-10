@@ -1252,6 +1252,12 @@ void apu_qos_counter_init(struct device *dev)
 #if MNOC_QOS_BOOST_ENABLE
 	apu_qos_boost_flag = false;
 	apusys_on_flag = false;
+	/* a rebind starts from no boost owner and no MDLA count */
+	apu_qos_boost_skip_vcore = false;
+	apu_qos_boost_vcore_raised = false;
+	apu_qos_boost_mdla_auto = false;
+	apu_qos_boost_auto_held = false;
+	apu_qos_mdla_running = 0;
 	mutex_init(&apu_qos_boost_mtx);
 	mtk_pm_qos_add_request(&apu_qos_ddr_req, MTK_PM_QOS_DDR_OPP,
 		MTK_PM_QOS_DDR_OPP_DEFAULT_VALUE);

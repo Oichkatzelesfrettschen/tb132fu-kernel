@@ -44,6 +44,8 @@ static ssize_t mnoc_apu_qos_boost_store(struct kobject *kobj,
 			apu_qos_boost_end();
 			apu_qos_boost_skip_vcore = false;
 			apu_qos_boost_auto_held = false;
+			/* MDLA work still running takes the auto hold back */
+			apu_qos_boost_mdla_auto_apply_locked();
 			mutex_unlock(&apu_qos_boost_mtx);
 		} else if (val == 1) {
 			mutex_lock(&apu_qos_boost_mtx);
@@ -100,6 +102,7 @@ static ssize_t mnoc_apu_qos_boost_novcore_store(struct kobject *kobj,
 		apu_qos_boost_flag = false;
 		apu_qos_boost_end();
 		apu_qos_boost_skip_vcore = false;
+		apu_qos_boost_mdla_auto_apply_locked();
 	}
 	mutex_unlock(&apu_qos_boost_mtx);
 #endif

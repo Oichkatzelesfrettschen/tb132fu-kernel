@@ -147,6 +147,8 @@ static ssize_t uid_prio_store(struct device *dev,
 	unsigned int uid = 0;
 	int prio = 0, ret = 0;
 
+	if (memchr(buf, '\0', count))
+		return -EINVAL;
 	if (sysfs_streq(buf, "clear")) {
 		mdw_cmd_uid_prio_clear();
 		return count;

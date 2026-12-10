@@ -297,10 +297,12 @@ static ssize_t mnoc_apu_qos_boost_write(struct file *file,
 			apu_qos_boost_flag = false;
 			apu_qos_boost_end();
 			apu_qos_boost_skip_vcore = false;
+			apu_qos_boost_auto_held = false;
 			mutex_unlock(&apu_qos_boost_mtx);
 		} else if (val == 1) {
 			mutex_lock(&apu_qos_boost_mtx);
 			apu_qos_boost_skip_vcore = false;
+			apu_qos_boost_auto_held = false;
 			apu_qos_boost_flag = true;
 			apu_qos_boost_start();
 			mutex_unlock(&apu_qos_boost_mtx);

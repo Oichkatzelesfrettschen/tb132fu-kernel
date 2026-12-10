@@ -43,10 +43,12 @@ static ssize_t mnoc_apu_qos_boost_store(struct kobject *kobj,
 			apu_qos_boost_flag = false;
 			apu_qos_boost_end();
 			apu_qos_boost_skip_vcore = false;
+			apu_qos_boost_auto_held = false;
 			mutex_unlock(&apu_qos_boost_mtx);
 		} else if (val == 1) {
 			mutex_lock(&apu_qos_boost_mtx);
 			apu_qos_boost_skip_vcore = false;
+			apu_qos_boost_auto_held = false;
 			apu_qos_boost_flag = true;
 			apu_qos_boost_start();
 			mutex_unlock(&apu_qos_boost_mtx);
@@ -107,6 +109,48 @@ static ssize_t mnoc_apu_qos_boost_novcore_store(struct kobject *kobj,
 static const struct kobj_attribute apu_qos_boost_novcore_attr =
 	__ATTR(mnoc_apu_qos_boost_novcore, 0660, mnoc_apu_qos_boost_novcore_show,
 	       mnoc_apu_qos_boost_novcore_store);
+
+/*
+ * mnoc_apu_qos_boost_mdla_auto: writing 1 holds the full boost while one or
+ * more MDLA subcommands run and releases it when the last one ends (T94);
+ * writing 0 turns the mode off and releases a boost it holds.
+ */
+static ssize_t mnoc_apu_qos_boost_mdla_auto_show(struct kobject *kobj,
+						 struct kobj_attribute *attr,
+						 char *buf)
+{
+	int ret = 0;
+#if MNOC_QOS_BOOST_ENABLE
+	mutex_lock(&apu_qos_boost_mtx);
+	ret = sprintf(buf, "mdla_auto = %d held = %d mdla_running = %u\n",
+		      apu_qos_boost_mdla_auto, apu_qos_boost_auto_held,
+		      apu_qos_boost_mdla_running());
+	mutex_unlock(&apu_qos_boost_mtx);
+#endif
+	return ret;
+}
+
+static ssize_t mnoc_apu_qos_boost_mdla_auto_store(struct kobject *kobj,
+						  struct kobj_attribute *attr,
+						  const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 10, &val) != 0 || (val != 0 && val != 1))
+		return -EINVAL;
+#if MNOC_QOS_BOOST_ENABLE
+	mutex_lock(&apu_qos_boost_mtx);
+	apu_qos_boost_mdla_auto = val;
+	apu_qos_boost_mdla_auto_apply_locked();
+	mutex_unlock(&apu_qos_boost_mtx);
+#endif
+	return count;
+}
+
+static const struct kobj_attribute apu_qos_boost_mdla_auto_attr =
+	__ATTR(mnoc_apu_qos_boost_mdla_auto, 0660,
+	       mnoc_apu_qos_boost_mdla_auto_show,
+	       mnoc_apu_qos_boost_mdla_auto_store);
 
 static ssize_t mnoc_cmd_qos_start_show(struct device *dev,
 			struct device_attribute *attr, char *buf)
@@ -234,6 +278,12 @@ int mnoc_qos_create_sys(struct device *dev)
 	if (ret)
 		goto out;
 
+	/* create /sys/kernel/apusys/mnoc_apu_qos_boost_mdla_auto */
+	ret = sysfs_create_file(p_mnoc->root_dir,
+				&apu_qos_boost_mdla_auto_attr.attr);
+	if (ret)
+		goto out;
+
 	ret = kobject_uevent(p_mnoc->root_dir, KOBJ_ADD);
 	if (ret)
 		goto out;
@@ -252,6 +302,7 @@ void mnoc_qos_remove_sys(struct device *dev)
 {
 	struct apu_mnoc *p_mnoc = dev_get_drvdata(dev);
 
+	sysfs_remove_file(p_mnoc->root_dir, &apu_qos_boost_mdla_auto_attr.attr);
 	sysfs_remove_file(p_mnoc->root_dir, &apu_qos_boost_novcore_attr.attr);
 	sysfs_remove_file(p_mnoc->root_dir, &apu_qos_boost_attr.attr);
 	sysfs_remove_group(&dev->kobj, &mnoc_qos_attr_group);

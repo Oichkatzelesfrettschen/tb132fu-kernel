@@ -142,6 +142,8 @@ static ssize_t uid_prio_show(struct device *dev,
 static ssize_t uid_prio_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
+	char line[32];
+	char *rest, *field;
 	unsigned int uid = 0;
 	int prio = 0, ret = 0;
 
@@ -149,7 +151,15 @@ static ssize_t uid_prio_store(struct device *dev,
 		mdw_cmd_uid_prio_clear();
 		return count;
 	}
-	if (sscanf(buf, "%u %d", &uid, &prio) != 2 || prio < -1)
+	/* exactly "UID PRIO", each field range-checked, nothing after */
+	if (count >= sizeof(line))
+		return -EINVAL;
+	memcpy(line, buf, count);
+	line[count] = '\0';
+	rest = strim(line);
+	field = strsep(&rest, " ");
+	if (!rest || kstrtouint(field, 10, &uid) ||
+	    kstrtoint(skip_spaces(rest), 10, &prio) || prio < -1)
 		return -EINVAL;
 	ret = mdw_cmd_uid_prio_set((uid_t)uid, prio);
 

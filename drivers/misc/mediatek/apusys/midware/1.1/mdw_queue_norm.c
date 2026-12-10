@@ -115,31 +115,35 @@ static int mdw_queue_norm_task_end(struct mdw_apu_sc *sc, void *q)
  * Picks the queue ticket to serve. By default the oldest ticket, which
  * round-robins processes. With mdw_norm_prio_across_pid set, the oldest
  * ticket among the processes whose best queued priority number is lowest,
- * so round-robin holds among processes at the same level.
+ * so round-robin holds among processes at the same level. The best level
+ * comes from the process list (one entry per process), and the ticket walk
+ * stops at the first ticket of that level, so a backlog at one level drains
+ * in linear time.
  */
 static struct mdw_pid_item *mdw_queue_norm_pick(struct mdw_queue_norm *nq)
 {
-	struct mdw_pid_item *pi = NULL, *best = NULL;
+	struct mdw_pid_item *pi = NULL;
+	struct mdw_pid *p = NULL;
 	unsigned long prio = 0, best_prio = MDW_CMD_PRIO_MAX;
 
 	if (!READ_ONCE(mdw_norm_prio_across_pid))
 		return list_first_entry_or_null(&nq->pi_list,
 			struct mdw_pid_item, q_item);
 
-	list_for_each_entry(pi, &nq->pi_list, q_item) {
-		prio = find_first_bit(pi->pid->q.bmp, MDW_CMD_PRIO_MAX);
-		if (prio < best_prio) {
-			best = pi;
+	list_for_each_entry(p, &nq->p_list, q_item) {
+		prio = find_first_bit(p->q.bmp, MDW_CMD_PRIO_MAX);
+		if (prio < best_prio)
 			best_prio = prio;
-			if (!prio)
-				break;
-		}
 	}
-	if (!best)
-		best = list_first_entry_or_null(&nq->pi_list,
-			struct mdw_pid_item, q_item);
+	if (best_prio < MDW_CMD_PRIO_MAX) {
+		list_for_each_entry(pi, &nq->pi_list, q_item)
+			if (find_first_bit(pi->pid->q.bmp, MDW_CMD_PRIO_MAX) ==
+			    best_prio)
+				return pi;
+	}
 
-	return best;
+	return list_first_entry_or_null(&nq->pi_list,
+		struct mdw_pid_item, q_item);
 }
 
 static struct mdw_apu_sc *mdw_queue_norm_pop(void *q)

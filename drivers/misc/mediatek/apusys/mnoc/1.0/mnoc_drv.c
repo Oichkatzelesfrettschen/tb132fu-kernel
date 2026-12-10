@@ -215,10 +215,11 @@ static int mnoc_probe(struct platform_device *pdev)
 
 	mutex_init(&mnoc_pwr_mtx);
 	mnoc_pwr_is_on = false;
+	spin_lock_init(&mnoc_spinlock);
+	/* the sysfs and debugfs controls take the boost mutex: init it first */
+	apu_qos_counter_init(&pdev->dev);
 	create_debugfs();
 	mnoc_qos_create_sys(&pdev->dev);
-	spin_lock_init(&mnoc_spinlock);
-	apu_qos_counter_init(&pdev->dev);
 	mnoc_pmu_init();
 	mnoc_hw_init();
 

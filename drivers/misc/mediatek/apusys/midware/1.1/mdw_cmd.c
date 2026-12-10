@@ -8,6 +8,9 @@
 #include <linux/list.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
+#include <linux/cred.h>
+#include <linux/mutex.h>
+#include <linux/uidgid.h>
 
 #include "apusys_device.h"
 #include "mdw_cmn.h"
@@ -370,10 +373,92 @@ static bool mdw_cmd_is_deadline(struct mdw_apu_sc *sc)
 	return false;
 }
 
+struct mdw_uid_prio {
+	uid_t uid;
+	uint8_t prio;
+};
+
+static struct mdw_uid_prio mdw_uid_prio_tab[MDW_UID_PRIO_MAX];
+static unsigned int mdw_uid_prio_num;
+static DEFINE_MUTEX(mdw_uid_prio_mtx);
+bool mdw_norm_prio_across_pid;
+
+/* Sets the entry of uid to prio, or removes it when prio is negative. */
+int mdw_cmd_uid_prio_set(uid_t uid, int prio)
+{
+	unsigned int i;
+	int ret = 0;
+
+	if (prio >= MDW_CMD_PRIO_MAX)
+		return -EINVAL;
+
+	mutex_lock(&mdw_uid_prio_mtx);
+	for (i = 0; i < mdw_uid_prio_num; i++)
+		if (mdw_uid_prio_tab[i].uid == uid)
+			break;
+	if (prio < 0) {
+		if (i < mdw_uid_prio_num)
+			mdw_uid_prio_tab[i] =
+				mdw_uid_prio_tab[--mdw_uid_prio_num];
+	} else if (i < mdw_uid_prio_num) {
+		mdw_uid_prio_tab[i].prio = (uint8_t)prio;
+	} else if (mdw_uid_prio_num < MDW_UID_PRIO_MAX) {
+		mdw_uid_prio_tab[mdw_uid_prio_num].uid = uid;
+		mdw_uid_prio_tab[mdw_uid_prio_num].prio = (uint8_t)prio;
+		mdw_uid_prio_num++;
+	} else {
+		ret = -ENOSPC;
+	}
+	mutex_unlock(&mdw_uid_prio_mtx);
+
+	return ret;
+}
+
+void mdw_cmd_uid_prio_clear(void)
+{
+	mutex_lock(&mdw_uid_prio_mtx);
+	mdw_uid_prio_num = 0;
+	mutex_unlock(&mdw_uid_prio_mtx);
+}
+
+int mdw_cmd_uid_prio_show(char *buf, size_t size)
+{
+	unsigned int i;
+	int n = 0;
+
+	mutex_lock(&mdw_uid_prio_mtx);
+	for (i = 0; i < mdw_uid_prio_num; i++)
+		n += scnprintf(buf + n, size - n, "%u %u\n",
+			       mdw_uid_prio_tab[i].uid,
+			       mdw_uid_prio_tab[i].prio);
+	mutex_unlock(&mdw_uid_prio_mtx);
+
+	return n;
+}
+
+/* Returns the table priority of uid, or -ENOENT. */
+static int mdw_cmd_uid_prio_get(uid_t uid)
+{
+	unsigned int i;
+	int prio = -ENOENT;
+
+	mutex_lock(&mdw_uid_prio_mtx);
+	for (i = 0; i < mdw_uid_prio_num; i++) {
+		if (mdw_uid_prio_tab[i].uid == uid) {
+			prio = mdw_uid_prio_tab[i].prio;
+			break;
+		}
+	}
+	mutex_unlock(&mdw_uid_prio_mtx);
+
+	return prio;
+}
+
 static struct mdw_apu_cmd *mdw_cmd_create_cmd(int fd,
 	uint32_t size, uint32_t ofs, struct mdw_usr *u)
 {
 	struct mdw_apu_cmd *c;
+	int prio;
 
 	if (ofs + sizeof(struct apu_cmd_hdr) > size) {
 		mdw_drv_err("hdr ofs overflow(%u/%lu/%u)\n",
@@ -414,6 +499,15 @@ static struct mdw_apu_cmd *mdw_cmd_create_cmd(int fd,
 	/* check basic information */
 	if (mdw_cmd_valid(c))
 		goto fail_cmd_invalid;
+
+	/*
+	 * The caller's uid entry replaces the header priority. This runs in
+	 * the ioctl context of the submitting process, and c->hdr is the
+	 * kernel copy, so every later reader sees the table value.
+	 */
+	prio = mdw_cmd_uid_prio_get(from_kuid(&init_user_ns, current_uid()));
+	if (prio >= 0)
+		c->hdr->priority = (unsigned char)prio;
 
 	if (mdw_cmd_parse_flags(c))
 		goto fail_parse_flags;

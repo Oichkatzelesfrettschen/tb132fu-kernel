@@ -112,8 +112,9 @@ static const struct kobj_attribute apu_qos_boost_novcore_attr =
 
 /*
  * mnoc_apu_qos_boost_mdla_auto: writing 1 holds the full boost while one or
- * more MDLA subcommands run and releases it when the last one ends (T94);
- * writing 0 turns the mode off and releases a boost it holds.
+ * more MDLA subcommands run and releases it APU_QOS_MDLA_RELEASE_MS after the
+ * last one ends (T94); writing 0 turns the mode off and releases a boost it
+ * holds at once.
  */
 static ssize_t mnoc_apu_qos_boost_mdla_auto_show(struct kobject *kobj,
 						 struct kobj_attribute *attr,

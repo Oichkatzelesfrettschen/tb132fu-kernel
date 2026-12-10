@@ -164,7 +164,8 @@ bool apu_qos_boost_skip_vcore;
 static bool apu_qos_boost_vcore_raised;
 /*
  * MDLA auto-boost (T94), opt-in through mnoc_apu_qos_boost_mdla_auto: the
- * boost is held while one or more MDLA subcommands run. The count is kept
+ * boost is held while one or more MDLA subcommands run, and for
+ * APU_QOS_MDLA_RELEASE_MS after the last one ends. The count is kept
  * under apu_qos_boost_mtx; auto_held marks a boost this mode started, so a
  * write to the full-boost or debug node takes the boost over.
  */
@@ -172,6 +173,16 @@ bool apu_qos_boost_mdla_auto;
 bool apu_qos_boost_auto_held;
 static unsigned int apu_qos_mdla_running;
 static void apu_qos_mdla_count(int core, bool started);
+/*
+ * A per-subcommand hold releases the CPU latency bound and the DDR request in
+ * every host-side gap between commands, and the boost never takes effect
+ * (2026-12-09: auto mean 1.97-2.02 ms against 1.41-1.47 ms for the held flag).
+ * The release delay spans that gap.
+ */
+#define APU_QOS_MDLA_RELEASE_MS 100
+static void apu_qos_boost_mdla_release_fn(struct work_struct *work);
+static DECLARE_DELAYED_WORK(apu_qos_boost_mdla_release_work,
+			    apu_qos_boost_mdla_release_fn);
 static bool apusys_on_flag;
 static unsigned int apu_qos_boost_ddr_opp;
 static struct mtk_pm_qos_request apu_qos_ddr_req;
@@ -1087,16 +1098,42 @@ void apu_qos_boost_mdla_auto_apply_locked(void)
 	bool want = apu_qos_boost_mdla_auto && apu_qos_mdla_running > 0;
 
 	lockdep_assert_held(&apu_qos_boost_mtx);
-	if (want && !apu_qos_boost_flag) {
-		apu_qos_boost_skip_vcore = false;
-		apu_qos_boost_flag = true;
-		apu_qos_boost_auto_held = true;
-		apu_qos_boost_start();
-	} else if (!want && apu_qos_boost_auto_held) {
+	if (want) {
+		/*
+		 * Non-sync cancel: the release work takes apu_qos_boost_mtx. A
+		 * release already running re-checks the count under the mutex.
+		 */
+		cancel_delayed_work(&apu_qos_boost_mdla_release_work);
+		if (!apu_qos_boost_flag) {
+			apu_qos_boost_skip_vcore = false;
+			apu_qos_boost_flag = true;
+			apu_qos_boost_auto_held = true;
+			apu_qos_boost_start();
+		}
+	} else if (apu_qos_boost_auto_held) {
+		if (apu_qos_boost_mdla_auto) {
+			mod_delayed_work(system_wq,
+				&apu_qos_boost_mdla_release_work,
+				msecs_to_jiffies(APU_QOS_MDLA_RELEASE_MS));
+		} else {
+			cancel_delayed_work(&apu_qos_boost_mdla_release_work);
+			apu_qos_boost_flag = false;
+			apu_qos_boost_end();
+			apu_qos_boost_auto_held = false;
+		}
+	}
+}
+
+/* Ends an auto hold once the release delay passes with no MDLA subcommand. */
+static void apu_qos_boost_mdla_release_fn(struct work_struct *work)
+{
+	mutex_lock(&apu_qos_boost_mtx);
+	if (apu_qos_boost_auto_held && apu_qos_mdla_running == 0) {
 		apu_qos_boost_flag = false;
 		apu_qos_boost_end();
 		apu_qos_boost_auto_held = false;
 	}
+	mutex_unlock(&apu_qos_boost_mtx);
 }
 
 unsigned int apu_qos_boost_mdla_running(void)
@@ -1251,6 +1288,9 @@ void apu_qos_counter_destroy(struct device *dev)
 
 	/* make sure no work_func running after module exit */
 	cancel_work_sync(&qos_work);
+#if MNOC_QOS_BOOST_ENABLE
+	cancel_delayed_work_sync(&apu_qos_boost_mdla_release_work);
+#endif
 
 	/* remove pm_qos_request */
 	for (i = 0; i < NR_APU_QOS_ENGINE; i++) {

@@ -15,6 +15,18 @@
 #define MDW_CMD_SC_MAX 64
 #define MDW_CMD_PRIO_MAX 32
 
+/*
+ * Per-uid priority table (T84): an entry replaces the header priority of
+ * every command its uid creates; the NPU scheduling service writes it
+ * through sched/uid_prio. mdw_norm_prio_across_pid makes the normal queue
+ * serve the process holding the lowest priority number first.
+ */
+#define MDW_UID_PRIO_MAX 64
+extern bool mdw_norm_prio_across_pid;
+int mdw_cmd_uid_prio_set(uid_t uid, int prio);
+void mdw_cmd_uid_prio_clear(void);
+int mdw_cmd_uid_prio_show(char *buf, size_t size);
+
 enum {
 	MDW_CMD_STATE_NORMAL,
 	MDW_CMD_STATE_ABORT,

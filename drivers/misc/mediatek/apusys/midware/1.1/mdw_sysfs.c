@@ -13,6 +13,7 @@
 #include "mdw_queue.h"
 #include "mdw_cmn.h"
 #include "mdw_usr.h"
+#include "mdw_cmd.h"
 
 static struct device *mdw_dev;
 static uint32_t g_sched_plcy_show;
@@ -127,8 +128,62 @@ static ssize_t policy_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(policy);
 
+/*
+ * sched/uid_prio: "UID PRIO" sets an entry (PRIO 0 to MDW_CMD_PRIO_MAX - 1,
+ * lower runs first), "UID -1" removes it, and "clear" empties the table.
+ * Reads list one "UID PRIO" line per entry.
+ */
+static ssize_t uid_prio_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	return mdw_cmd_uid_prio_show(buf, PAGE_SIZE);
+}
+
+static ssize_t uid_prio_store(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int uid = 0;
+	int prio = 0, ret = 0;
+
+	if (sysfs_streq(buf, "clear")) {
+		mdw_cmd_uid_prio_clear();
+		return count;
+	}
+	if (sscanf(buf, "%u %d", &uid, &prio) != 2 || prio < -1)
+		return -EINVAL;
+	ret = mdw_cmd_uid_prio_set((uid_t)uid, prio);
+
+	return ret ? ret : count;
+}
+static struct device_attribute dev_attr_uid_prio =
+	__ATTR(uid_prio, 0660, uid_prio_show, uid_prio_store);
+
+/* sched/prio_across_pid: 1 serves the process with the lowest priority first. */
+static ssize_t prio_across_pid_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%d\n", READ_ONCE(mdw_norm_prio_across_pid));
+}
+
+static ssize_t prio_across_pid_store(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t count)
+{
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+	WRITE_ONCE(mdw_norm_prio_across_pid, val);
+
+	return count;
+}
+static struct device_attribute dev_attr_prio_across_pid =
+	__ATTR(prio_across_pid, 0660, prio_across_pid_show,
+	       prio_across_pid_store);
+
 static struct attribute *mdw_sched_attrs[] = {
 	&dev_attr_policy.attr,
+	&dev_attr_uid_prio.attr,
+	&dev_attr_prio_across_pid.attr,
 	NULL,
 };
 

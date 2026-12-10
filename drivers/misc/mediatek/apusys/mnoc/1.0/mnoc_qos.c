@@ -162,6 +162,16 @@ bool apu_qos_boost_flag;
 /* Set through mnoc_apu_qos_boost_novcore: the boost leaves the APU vcore OPP alone. */
 bool apu_qos_boost_skip_vcore;
 static bool apu_qos_boost_vcore_raised;
+/*
+ * MDLA auto-boost (T94), opt-in through mnoc_apu_qos_boost_mdla_auto: the
+ * boost is held while one or more MDLA subcommands run. The count is kept
+ * under apu_qos_boost_mtx; auto_held marks a boost this mode started, so a
+ * write to the full-boost or debug node takes the boost over.
+ */
+bool apu_qos_boost_mdla_auto;
+bool apu_qos_boost_auto_held;
+static unsigned int apu_qos_mdla_running;
+static void apu_qos_mdla_count(int core, bool started);
 static bool apusys_on_flag;
 static unsigned int apu_qos_boost_ddr_opp;
 static struct mtk_pm_qos_request apu_qos_ddr_req;
@@ -813,6 +823,10 @@ int apu_cmd_qos_start(uint64_t cmd_id, uint64_t sub_cmd_id,
 
 	mutex_unlock(&counter->list_mtx);
 
+#if MNOC_QOS_BOOST_ENABLE
+	apu_qos_mdla_count(core, true);
+#endif
+
 #if MNOC_TIME_PROFILE
 	do_gettimeofday(&end);
 	mutex_lock(&counter->list_mtx);
@@ -1024,6 +1038,10 @@ int apu_cmd_qos_end(uint64_t cmd_id, uint64_t sub_cmd_id,
 
 	mutex_unlock(&counter->list_mtx);
 
+#if MNOC_QOS_BOOST_ENABLE
+	apu_qos_mdla_count(core, false);
+#endif
+
 #ifndef MNOC_QOS_DEBOUNCE
 	if (!qos_timer_exist) {
 		/* make sure no work_func running after timer delete */
@@ -1061,6 +1079,46 @@ int apu_cmd_qos_end(uint64_t cmd_id, uint64_t sub_cmd_id,
 	return bw == 0 ? 1 : bw;
 }
 EXPORT_SYMBOL(apu_cmd_qos_end);
+
+#if MNOC_QOS_BOOST_ENABLE
+/* Starts or ends the auto-held boost to match the mode and the MDLA count. */
+void apu_qos_boost_mdla_auto_apply_locked(void)
+{
+	bool want = apu_qos_boost_mdla_auto && apu_qos_mdla_running > 0;
+
+	lockdep_assert_held(&apu_qos_boost_mtx);
+	if (want && !apu_qos_boost_flag) {
+		apu_qos_boost_skip_vcore = false;
+		apu_qos_boost_flag = true;
+		apu_qos_boost_auto_held = true;
+		apu_qos_boost_start();
+	} else if (!want && apu_qos_boost_auto_held) {
+		apu_qos_boost_flag = false;
+		apu_qos_boost_end();
+		apu_qos_boost_auto_held = false;
+	}
+}
+
+unsigned int apu_qos_boost_mdla_running(void)
+{
+	return apu_qos_mdla_running;
+}
+
+/* Counts one MDLA subcommand in (started) or out; other cores are ignored. */
+static void apu_qos_mdla_count(int core, bool started)
+{
+	if (core < NR_APU_ENGINE_VPU ||
+	    core >= NR_APU_ENGINE_VPU + NR_APU_ENGINE_MDLA)
+		return;
+	mutex_lock(&apu_qos_boost_mtx);
+	if (started)
+		apu_qos_mdla_running++;
+	else if (apu_qos_mdla_running > 0)
+		apu_qos_mdla_running--;
+	apu_qos_boost_mdla_auto_apply_locked();
+	mutex_unlock(&apu_qos_boost_mtx);
+}
+#endif
 
 void apu_qos_boost_start(void)
 {

@@ -159,6 +159,9 @@ static bool qos_timer_exist;
 
 #if MNOC_QOS_BOOST_ENABLE
 bool apu_qos_boost_flag;
+/* Set through mnoc_apu_qos_boost_novcore: the boost leaves the APU vcore OPP alone. */
+bool apu_qos_boost_skip_vcore;
+static bool apu_qos_boost_vcore_raised;
 static bool apusys_on_flag;
 static unsigned int apu_qos_boost_ddr_opp;
 static struct mtk_pm_qos_request apu_qos_ddr_req;
@@ -1071,8 +1074,11 @@ void apu_qos_boost_start(void)
 		mtk_pm_qos_update_request(&apu_qos_ddr_req, 1);
 		pm_qos_update_request(&apu_qos_cpu_dma_req, 2);
 #ifdef APU_QOS_IPUIF_ADJUST
-		apu_bw_vcore_opp = 2;
-		apu_qos_set_vcore(vcore_opp_map[apu_bw_vcore_opp]);
+		if (!apu_qos_boost_skip_vcore) {
+			apu_bw_vcore_opp = 2;
+			apu_qos_set_vcore(vcore_opp_map[apu_bw_vcore_opp]);
+			apu_qos_boost_vcore_raised = true;
+		}
 #endif
 	}
 #endif
@@ -1085,8 +1091,11 @@ void apu_qos_boost_end(void)
 #if MNOC_QOS_BOOST_ENABLE
 	if (apu_qos_boost_ddr_opp == 0 && apusys_on_flag == true) {
 #ifdef APU_QOS_IPUIF_ADJUST
-		apu_bw_vcore_opp = NR_APU_VCORE_OPP - 1;
-		apu_qos_set_vcore(vcore_opp_map[apu_bw_vcore_opp]);
+		if (apu_qos_boost_vcore_raised) {
+			apu_bw_vcore_opp = NR_APU_VCORE_OPP - 1;
+			apu_qos_set_vcore(vcore_opp_map[apu_bw_vcore_opp]);
+			apu_qos_boost_vcore_raised = false;
+		}
 #endif
 		apu_qos_boost_ddr_opp =
 			MTK_PM_QOS_DDR_OPP_DEFAULT_VALUE;

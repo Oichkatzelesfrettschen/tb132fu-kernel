@@ -180,6 +180,8 @@ static void apu_qos_mdla_count(int core, bool started);
  * delay spans that gap.
  */
 #define APU_QOS_MDLA_RELEASE_MS 100
+/* jiffies of the latest scheduled release; an older release run defers to it */
+static unsigned long apu_qos_mdla_release_at;
 static void apu_qos_boost_mdla_release_fn(struct work_struct *work);
 static DECLARE_DELAYED_WORK(apu_qos_boost_mdla_release_work,
 			    apu_qos_boost_mdla_release_fn);
@@ -656,7 +658,7 @@ static void qos_work_func(struct work_struct *work)
 #if MNOC_QOS_BOOST_ENABLE
 	mutex_lock(&apu_qos_boost_mtx);
 	if (new_apu_vcore_opp != apu_bw_vcore_opp &&
-		apu_qos_boost_flag == false) {
+		!apu_qos_boost_vcore_raised) {
 		apu_bw_vcore_opp = new_apu_vcore_opp;
 		apu_qos_set_vcore(vcore_opp_map[apu_bw_vcore_opp]);
 	}
@@ -1063,7 +1065,7 @@ int apu_cmd_qos_end(uint64_t cmd_id, uint64_t sub_cmd_id,
 		}
 #if MNOC_QOS_BOOST_ENABLE
 		mutex_lock(&apu_qos_boost_mtx);
-		if (apu_qos_boost_flag == false) {
+		if (!apu_qos_boost_vcore_raised) {
 			apu_bw_vcore_opp = NR_APU_VCORE_OPP - 1;
 			apu_qos_set_vcore(vcore_opp_map[apu_bw_vcore_opp]);
 		}
@@ -1112,6 +1114,8 @@ void apu_qos_boost_mdla_auto_apply_locked(void)
 		}
 	} else if (apu_qos_boost_auto_held) {
 		if (apu_qos_boost_mdla_auto) {
+			apu_qos_mdla_release_at = jiffies +
+				msecs_to_jiffies(APU_QOS_MDLA_RELEASE_MS);
 			mod_delayed_work(system_wq,
 				&apu_qos_boost_mdla_release_work,
 				msecs_to_jiffies(APU_QOS_MDLA_RELEASE_MS));
@@ -1124,11 +1128,16 @@ void apu_qos_boost_mdla_auto_apply_locked(void)
 	}
 }
 
-/* Ends an auto hold once the release delay passes with no MDLA subcommand. */
+/*
+ * Ends an auto hold once the release delay passes with no MDLA subcommand. A
+ * run that started before a newer subcommand ended (the non-sync cancel cannot
+ * stop it) finds a later deadline and leaves the hold to the requeued work.
+ */
 static void apu_qos_boost_mdla_release_fn(struct work_struct *work)
 {
 	mutex_lock(&apu_qos_boost_mtx);
-	if (apu_qos_boost_auto_held && apu_qos_mdla_running == 0) {
+	if (apu_qos_boost_auto_held && apu_qos_mdla_running == 0 &&
+	    !time_before(jiffies, apu_qos_mdla_release_at)) {
 		apu_qos_boost_flag = false;
 		apu_qos_boost_end();
 		apu_qos_boost_auto_held = false;
@@ -1162,14 +1171,19 @@ void apu_qos_boost_start(void)
 	LOG_DEBUG("+\n");
 #if MNOC_QOS_BOOST_ENABLE
 /* 6885: ~16G, 6873/6853: ~8G */
-	if (apu_qos_boost_flag == true && apusys_on_flag == true &&
-		apu_qos_boost_ddr_opp ==
-		MTK_PM_QOS_DDR_OPP_DEFAULT_VALUE) {
-		apu_qos_boost_ddr_opp = 0;
-		mtk_pm_qos_update_request(&apu_qos_ddr_req, 1);
-		pm_qos_update_request(&apu_qos_cpu_dma_req, 2);
+	if (apu_qos_boost_flag == true && apusys_on_flag == true) {
+		if (apu_qos_boost_ddr_opp ==
+		    MTK_PM_QOS_DDR_OPP_DEFAULT_VALUE) {
+			apu_qos_boost_ddr_opp = 0;
+			mtk_pm_qos_update_request(&apu_qos_ddr_req, 1);
+			pm_qos_update_request(&apu_qos_cpu_dma_req, 2);
+		}
 #ifdef APU_QOS_IPUIF_ADJUST
-		if (!apu_qos_boost_skip_vcore) {
+		/*
+		 * Separate from the DDR request, so a switch from the no-vcore
+		 * boost to the full boost applies the vcore step.
+		 */
+		if (!apu_qos_boost_skip_vcore && !apu_qos_boost_vcore_raised) {
 			apu_bw_vcore_opp = 2;
 			apu_qos_set_vcore(vcore_opp_map[apu_bw_vcore_opp]);
 			apu_qos_boost_vcore_raised = true;

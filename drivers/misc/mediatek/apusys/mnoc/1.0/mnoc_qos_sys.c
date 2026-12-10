@@ -273,6 +273,7 @@ int mnoc_qos_create_sys(struct device *dev)
 	if (ret)
 		goto out;
 
+#if MNOC_QOS_BOOST_ENABLE
 	/* create /sys/kernel/apusys/mnoc_apu_qos_boost_novcore */
 	ret = sysfs_create_file(p_mnoc->root_dir,
 				&apu_qos_boost_novcore_attr.attr);
@@ -284,6 +285,7 @@ int mnoc_qos_create_sys(struct device *dev)
 				&apu_qos_boost_mdla_auto_attr.attr);
 	if (ret)
 		goto out;
+#endif
 
 	ret = kobject_uevent(p_mnoc->root_dir, KOBJ_ADD);
 	if (ret)

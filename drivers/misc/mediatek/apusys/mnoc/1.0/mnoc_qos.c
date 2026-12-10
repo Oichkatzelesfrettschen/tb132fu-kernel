@@ -175,9 +175,9 @@ static unsigned int apu_qos_mdla_running;
 static void apu_qos_mdla_count(int core, bool started);
 /*
  * A per-subcommand hold releases the CPU latency bound and the DDR request in
- * every host-side gap between commands, and the boost never takes effect
- * (2026-12-09: auto mean 1.97-2.02 ms against 1.41-1.47 ms for the held flag).
- * The release delay spans that gap.
+ * every host-side gap between commands, and the boost never takes effect:
+ * neuronbench runs measured the same mean as with the boost off. The release
+ * delay spans that gap.
  */
 #define APU_QOS_MDLA_RELEASE_MS 100
 static void apu_qos_boost_mdla_release_fn(struct work_struct *work);

@@ -29,6 +29,7 @@
 #include "apusys_power_rule_check.h"
 // #include "apusys_dbg.h"
 #include "apusys_power.h"
+#include "apu_qos_service.h"
 #ifdef APUPWR_TAG_TP
 #include "apu_power_tag.h"
 #endif
@@ -774,6 +775,7 @@ static int apu_power_probe(struct platform_device *pdev)
 		LOG_ERR("%s create power task fail\n", __func__);
 		goto err_exit;
 	}
+	apu_qos_service_add_task(power_task_handle);
 
 	mutex_init(&power_device_list_mtx);
 	mutex_init(&power_ctl_mtx);
@@ -879,8 +881,10 @@ static int apu_power_remove(struct platform_device *pdev)
 	apupwr_exit_drv_tags();
 	#endif
 
-	if (power_task_handle)
+	if (power_task_handle) {
+		apu_qos_service_del_task(power_task_handle);
 		kthread_stop(power_task_handle);
+	}
 
 	mutex_destroy(&power_opp_mtx);
 	mutex_destroy(&power_ctl_mtx);

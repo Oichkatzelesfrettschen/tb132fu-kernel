@@ -13,9 +13,20 @@ extern unsigned int cnt_start, cnt_suspend, cnt_end, cnt_work_func;
 #endif
 
 #if MNOC_QOS_BOOST_ENABLE
+/* Values of mnoc_apu_qos_boost. */
+enum apu_qos_boost_mode {
+	APU_QOS_BOOST_OFF = 0,
+	/* DDR request, Vcore raise and a 2 us latency bound for every CPU */
+	APU_QOS_BOOST_FULL = 1,
+	/* a 2 us latency bound for the service CPUs alone */
+	APU_QOS_BOOST_MINIMAL = 2,
+};
+
 extern bool apu_qos_boost_flag;
+extern bool apu_qos_boost_minimal;
 extern bool apu_qos_boost_mdla_auto;
 extern bool apu_qos_boost_auto_held;
+int apu_qos_boost_mode_set_locked(unsigned int mode);
 void apu_qos_boost_mdla_auto_apply_locked(void);
 unsigned int apu_qos_boost_mdla_running(void);
 extern struct mutex apu_qos_boost_mtx;
@@ -34,5 +45,10 @@ void apu_qos_resume(void);
 
 void apu_qos_boost_start(void);
 void apu_qos_boost_end(void);
+
+void apu_qos_service_init(void);
+void apu_qos_service_exit(void);
+void apu_qos_service_set(bool steer, bool hold);
+ssize_t apu_qos_service_show(char *buf, size_t size);
 
 #endif

@@ -159,6 +159,8 @@ static bool qos_timer_exist;
 
 #if MNOC_QOS_BOOST_ENABLE
 bool apu_qos_boost_flag;
+/* The minimal mode is set; the MDLA auto hold can run the full boost over it. */
+bool apu_qos_boost_minimal;
 static bool apu_qos_boost_vcore_raised;
 /*
  * MDLA auto-boost (T94), opt-in through mnoc_apu_qos_boost_mdla_auto: the
@@ -188,6 +190,7 @@ static unsigned int apu_qos_boost_ddr_opp;
 static struct mtk_pm_qos_request apu_qos_ddr_req;
 static struct pm_qos_request apu_qos_cpu_dma_req;
 struct mutex apu_qos_boost_mtx;
+static void apu_qos_service_apply_locked(void);
 #endif
 
 /* register to apusys power on callback */
@@ -361,6 +364,8 @@ void apu_qos_off(void)
 	mutex_lock(&apu_qos_boost_mtx);
 	apu_qos_boost_end();
 	apusys_on_flag = false;
+	/* The minimal mode holds its CPUs only while the APU is powered. */
+	apu_qos_service_apply_locked();
 	mutex_unlock(&apu_qos_boost_mtx);
 #endif
 #ifdef APU_QOS_IPUIF_ADJUST
@@ -1163,6 +1168,47 @@ static void apu_qos_mdla_count(int core, bool started)
 }
 #endif
 
+#if MNOC_QOS_BOOST_ENABLE
+/*
+ * Places the service threads and interrupts while either mode is set, and
+ * holds the service CPUs while the minimal mode is set and the APU is powered.
+ * The full boost needs no hold of its own: its global bound covers every CPU.
+ */
+static void apu_qos_service_apply_locked(void)
+{
+	lockdep_assert_held(&apu_qos_boost_mtx);
+	apu_qos_service_set(apu_qos_boost_flag || apu_qos_boost_minimal,
+			    apu_qos_boost_minimal && apusys_on_flag);
+}
+
+/* Sets mnoc_apu_qos_boost; a value outside enum apu_qos_boost_mode changes nothing. */
+int apu_qos_boost_mode_set_locked(unsigned int mode)
+{
+	lockdep_assert_held(&apu_qos_boost_mtx);
+	switch (mode) {
+	case APU_QOS_BOOST_OFF:
+	case APU_QOS_BOOST_MINIMAL:
+		apu_qos_boost_minimal = mode == APU_QOS_BOOST_MINIMAL;
+		apu_qos_boost_flag = false;
+		apu_qos_boost_end();
+		apu_qos_boost_auto_held = false;
+		/* MDLA work still running takes the auto hold back */
+		apu_qos_boost_mdla_auto_apply_locked();
+		break;
+	case APU_QOS_BOOST_FULL:
+		apu_qos_boost_minimal = false;
+		apu_qos_boost_auto_held = false;
+		apu_qos_boost_flag = true;
+		apu_qos_boost_start();
+		break;
+	default:
+		return -EINVAL;
+	}
+	apu_qos_service_apply_locked();
+	return 0;
+}
+#endif
+
 void apu_qos_boost_start(void)
 {
 	LOG_DEBUG("+\n");
@@ -1184,6 +1230,7 @@ void apu_qos_boost_start(void)
 		}
 #endif
 	}
+	apu_qos_service_apply_locked();
 #endif
 	LOG_DEBUG("-\n");
 }
@@ -1207,6 +1254,7 @@ void apu_qos_boost_end(void)
 		pm_qos_update_request(&apu_qos_cpu_dma_req,
 			PM_QOS_CPU_DMA_LAT_DEFAULT_VALUE);
 	}
+	apu_qos_service_apply_locked();
 #endif
 	LOG_DEBUG("-\n");
 }
@@ -1245,7 +1293,9 @@ void apu_qos_counter_init(struct device *dev)
 	}
 #if MNOC_QOS_BOOST_ENABLE
 	apu_qos_boost_flag = false;
+	apu_qos_boost_minimal = false;
 	apusys_on_flag = false;
+	apu_qos_service_init();
 	/* a rebind starts from no boost owner and no MDLA count */
 	apu_qos_boost_vcore_raised = false;
 	apu_qos_boost_mdla_auto = false;
@@ -1321,6 +1371,7 @@ void apu_qos_counter_destroy(struct device *dev)
 	pm_qos_update_request(&apu_qos_cpu_dma_req,
 		PM_QOS_CPU_DMA_LAT_DEFAULT_VALUE);
 	pm_qos_remove_request(&apu_qos_cpu_dma_req);
+	apu_qos_service_exit();
 #endif
 
 	LOG_DEBUG("-\n");

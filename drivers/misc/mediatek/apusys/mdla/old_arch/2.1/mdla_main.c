@@ -18,6 +18,7 @@
 #endif
 #include "apusys_power.h"
 #include "mtk_devinfo.h"
+#include "apu_qos_service.h"
 
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -412,6 +413,7 @@ static int mdla_remove(struct platform_device *pdev)
 	iounmap(apu_mdla_gsm_top);
 
 	for (i = 0; i < mdla_max_num_core; i++) {
+		apu_qos_service_del_irq(mdla_irqdesc[i].irq);
 		free_irq(mdla_irqdesc[i].irq, dev);
 		iounmap(mdla_reg_control[i].apu_mdla_config_top);
 		iounmap(mdla_reg_control[i].apu_mdla_cmde_mreg_top);

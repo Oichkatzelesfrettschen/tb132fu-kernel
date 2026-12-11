@@ -21,4 +21,7 @@
 
 #define APU_QOS_IPUIF_ADJUST
 
+/* CPUs 4-5: the two big cores that core_ctl leaves unisolated at idle. */
+#define APU_QOS_SERVICE_CPULIST "4-5"
+
 #endif

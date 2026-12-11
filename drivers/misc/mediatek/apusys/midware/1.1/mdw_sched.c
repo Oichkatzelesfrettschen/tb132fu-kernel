@@ -20,6 +20,7 @@
 #include "mdw_dispr.h"
 #include "mdw_trace.h"
 #include "mnoc_api.h"
+#include "apu_qos_service.h"
 #include "reviser_export.h"
 #include "mdw_tag.h"
 #define CREATE_TRACE_POINTS
@@ -635,6 +636,7 @@ int mdw_sched_init(void)
 		mdw_drv_err("create kthread(sched) fail\n");
 		return -ENOMEM;
 	}
+	apu_qos_service_add_task(ms_mgr.task);
 
 	mdw_dispr_init();
 
@@ -643,6 +645,7 @@ int mdw_sched_init(void)
 
 void mdw_sched_exit(void)
 {
+	apu_qos_service_del_task(ms_mgr.task);
 	ms_mgr.stop = true;
 	mdw_sched(NULL);
 	mdw_dispr_exit();

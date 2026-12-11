@@ -22,6 +22,7 @@
 #include "mdla_power_ctrl.h"
 #ifndef __APUSYS_MDLA_SW_PORTING_WORKAROUND__
 #include "apusys_power.h"
+#include "apu_qos_service.h"
 #endif
 
 static struct platform_device *mdlactlPlatformDevice;
@@ -237,6 +238,8 @@ int mdla_dts_map(struct platform_device *pdev)
 				return rc;
 			}
 #endif
+		} else {
+			apu_qos_service_add_irq(mdla_irqdesc[i].irq);
 		}
 		dev_info(dev, "request_irq %d done\n", mdla_irqdesc[i].irq);
 	}

@@ -26,6 +26,7 @@
 #include "mdw_rsc.h"
 #include "mdw_sched.h"
 #include "mdw_cmd.h"
+#include "apu_qos_service.h"
 
 
 struct mdw_rsc_mgr {
@@ -657,6 +658,7 @@ static int mdw_rsc_add_dev(struct apusys_device *dev)
 	d->unlock = mdw_rsc_unlock_dev;
 	/* create kthd */
 	d->thd = kthread_run(mdw_sched_dev_routine, d, thd_name);
+	apu_qos_service_add_task(d->thd);
 
 	goto out;
 
@@ -684,6 +686,7 @@ static int mdw_rsc_delete_dev(struct mdw_dev_info *d)
 		return -ENODEV;
 
 	tab->array[d->idx] = NULL;
+	apu_qos_service_del_task(d->thd);
 	d->stop = true;
 	complete(&d->cmplt);
 	wait_for_completion(&d->thd_done);

@@ -17,6 +17,13 @@
 #include "mnoc_api.h"
 #include "mnoc_drv.h"
 
+/*
+ * mnoc_apu_qos_boost: 0 clears the boost, 1 sets the full boost, 2 sets the
+ * minimal mode (enum apu_qos_boost_mode). Both modes place the APU service
+ * threads and interrupts on the service CPUs. The read reports the full-boost
+ * flag, which the MDLA auto hold also sets; mnoc_apu_qos_service reports the
+ * placement and the hold.
+ */
 static ssize_t mnoc_apu_qos_boost_show(struct kobject *kobj,
 				       struct kobj_attribute *attr,
 				       char *buf)
@@ -38,21 +45,9 @@ static ssize_t mnoc_apu_qos_boost_store(struct kobject *kobj,
 
 	if (kstrtoint(buf, 10, &val) == 0) {
 #if MNOC_QOS_BOOST_ENABLE
-		if (val == 0) {
-			mutex_lock(&apu_qos_boost_mtx);
-			apu_qos_boost_flag = false;
-			apu_qos_boost_end();
-			apu_qos_boost_auto_held = false;
-			/* MDLA work still running takes the auto hold back */
-			apu_qos_boost_mdla_auto_apply_locked();
-			mutex_unlock(&apu_qos_boost_mtx);
-		} else if (val == 1) {
-			mutex_lock(&apu_qos_boost_mtx);
-			apu_qos_boost_auto_held = false;
-			apu_qos_boost_flag = true;
-			apu_qos_boost_start();
-			mutex_unlock(&apu_qos_boost_mtx);
-		}
+		mutex_lock(&apu_qos_boost_mtx);
+		apu_qos_boost_mode_set_locked(val);
+		mutex_unlock(&apu_qos_boost_mtx);
 #endif
 		LOG_DEBUG("set boost %d\n", val);
 	}
@@ -106,6 +101,25 @@ static const struct kobj_attribute apu_qos_boost_mdla_auto_attr =
 	__ATTR(mnoc_apu_qos_boost_mdla_auto, 0660,
 	       mnoc_apu_qos_boost_mdla_auto_show,
 	       mnoc_apu_qos_boost_mdla_auto_store);
+
+static ssize_t mnoc_apu_qos_service_show(struct kobject *kobj,
+					 struct kobj_attribute *attr,
+					 char *buf)
+{
+	ssize_t ret = 0;
+
+#if MNOC_QOS_BOOST_ENABLE
+	mutex_lock(&apu_qos_boost_mtx);
+	ret = scnprintf(buf, PAGE_SIZE, "minimal = %d ",
+			apu_qos_boost_minimal);
+	ret += apu_qos_service_show(buf + ret, PAGE_SIZE - ret);
+	mutex_unlock(&apu_qos_boost_mtx);
+#endif
+	return ret;
+}
+
+static const struct kobj_attribute apu_qos_service_attr =
+	__ATTR(mnoc_apu_qos_service, 0440, mnoc_apu_qos_service_show, NULL);
 
 static ssize_t mnoc_cmd_qos_start_show(struct device *dev,
 			struct device_attribute *attr, char *buf)
@@ -233,6 +247,10 @@ int mnoc_qos_create_sys(struct device *dev)
 				&apu_qos_boost_mdla_auto_attr.attr);
 	if (ret)
 		goto out;
+	/* create /sys/kernel/apusys/mnoc_apu_qos_service */
+	ret = sysfs_create_file(p_mnoc->root_dir, &apu_qos_service_attr.attr);
+	if (ret)
+		goto out;
 #endif
 
 	ret = kobject_uevent(p_mnoc->root_dir, KOBJ_ADD);
@@ -253,6 +271,7 @@ void mnoc_qos_remove_sys(struct device *dev)
 {
 	struct apu_mnoc *p_mnoc = dev_get_drvdata(dev);
 
+	sysfs_remove_file(p_mnoc->root_dir, &apu_qos_service_attr.attr);
 	sysfs_remove_file(p_mnoc->root_dir, &apu_qos_boost_mdla_auto_attr.attr);
 	sysfs_remove_file(p_mnoc->root_dir, &apu_qos_boost_attr.attr);
 	sysfs_remove_group(&dev->kobj, &mnoc_qos_attr_group);

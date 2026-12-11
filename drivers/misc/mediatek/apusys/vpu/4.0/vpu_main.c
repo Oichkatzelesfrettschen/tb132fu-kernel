@@ -29,6 +29,7 @@
 #include "vpu_ioctl.h"
 #include "vpu_met.h"
 #include "vpu_tag.h"
+#include "apu_qos_service.h"
 
 static int vpu_suspend(struct vpu_device *vd);
 static int vpu_resume(struct vpu_device *vd);
@@ -788,6 +789,9 @@ static int vpu_probe(struct platform_device *pdev)
 	ret = vpu_dev_add(pdev);
 	if (ret)
 		goto free;
+
+	/* Probe can fail no more: vpu_exit_dev_hw() removes the entry. */
+	apu_qos_service_add_irq(vd->irq_num);
 
 	/* add to vd list */
 	mutex_lock(&vpu_drv->lock);

@@ -25,6 +25,7 @@
 #include "vpu_met.h"
 #include <memory/mediatek/emi.h>
 #include "vpu_tag.h"
+#include "apu_qos_service.h"
 #define CREATE_TRACE_POINTS
 #include "vpu_events.h"
 
@@ -984,6 +985,7 @@ int vpu_exit_drv_hw(void)
 int vpu_exit_dev_hw(struct platform_device *pdev, struct vpu_device *vd)
 {
 	vpu_cmd_exit(vd);
+	apu_qos_service_del_irq(vd->irq_num);
 	free_irq(vd->irq_num, vd);
 	return 0;
 }

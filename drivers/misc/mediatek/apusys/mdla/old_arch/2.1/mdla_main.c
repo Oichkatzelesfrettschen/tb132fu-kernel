@@ -18,6 +18,7 @@
 #endif
 #include "apusys_power.h"
 #include "mtk_devinfo.h"
+#include "apu_qos_service.h"
 
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -320,6 +321,7 @@ static int mdla_probe(struct platform_device *pdev)
 	u32 preempt_level_support = PRIORITY_LEVEL;
 	int i;
 #endif
+	u32 core;
 
 	if (!apusys_power_check())
 		return 0;
@@ -379,6 +381,10 @@ static int mdla_probe(struct platform_device *pdev)
 
 	if (mdla_scheduler_init(&pdev->dev) < 0)
 		return -ENOMEM;
+	/* Probe can fail no more: mdla_remove() removes the entries. */
+	for (core = 0; core < mdla_max_num_core; core++)
+		if (mdla_irqdesc[core].requested)
+			apu_qos_service_add_irq(mdla_irqdesc[core].irq);
 	mdla_smp_deadline_init();
 	dev_info(dev, "%s: done\n", __func__);
 
@@ -412,7 +418,9 @@ static int mdla_remove(struct platform_device *pdev)
 	iounmap(apu_mdla_gsm_top);
 
 	for (i = 0; i < mdla_max_num_core; i++) {
+		apu_qos_service_del_irq(mdla_irqdesc[i].irq);
 		free_irq(mdla_irqdesc[i].irq, dev);
+		mdla_irqdesc[i].requested = false;
 		iounmap(mdla_reg_control[i].apu_mdla_config_top);
 		iounmap(mdla_reg_control[i].apu_mdla_cmde_mreg_top);
 		iounmap(mdla_reg_control[i].apu_mdla_biu_top);

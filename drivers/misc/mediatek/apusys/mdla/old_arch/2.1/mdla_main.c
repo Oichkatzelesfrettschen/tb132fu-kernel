@@ -420,6 +420,7 @@ static int mdla_remove(struct platform_device *pdev)
 	for (i = 0; i < mdla_max_num_core; i++) {
 		apu_qos_service_del_irq(mdla_irqdesc[i].irq);
 		free_irq(mdla_irqdesc[i].irq, dev);
+		mdla_irqdesc[i].requested = false;
 		iounmap(mdla_reg_control[i].apu_mdla_config_top);
 		iounmap(mdla_reg_control[i].apu_mdla_cmde_mreg_top);
 		iounmap(mdla_reg_control[i].apu_mdla_biu_top);

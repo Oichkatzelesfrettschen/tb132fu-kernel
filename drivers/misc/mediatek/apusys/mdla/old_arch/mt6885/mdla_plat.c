@@ -218,6 +218,8 @@ int mdla_dts_map(struct platform_device *pdev)
 			dev_info(dev, "get mdla irq: %d failed\n", i);
 			return rc;
 		}
+		/* The descriptor is static: a remove and a new probe reach here. */
+		mdla_irqdesc[i].requested = false;
 		rc = request_irq(mdla_irqdesc[i].irq, mdla_irqdesc[i].handler,
 				IRQF_TRIGGER_HIGH, DRIVER_NAME, dev);
 

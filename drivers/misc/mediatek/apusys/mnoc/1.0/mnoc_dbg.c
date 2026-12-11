@@ -279,6 +279,7 @@ static ssize_t mnoc_apu_qos_boost_write(struct file *file,
 {
 	char *buf = (char *) __get_free_page(GFP_USER);
 	unsigned int val;
+	int err = 0;
 
 	if (!buf)
 		return -ENOMEM;
@@ -293,13 +294,13 @@ static ssize_t mnoc_apu_qos_boost_write(struct file *file,
 
 	if (kstrtoint(buf, 10, &val) == 0) {
 		mutex_lock(&apu_qos_boost_mtx);
-		apu_qos_boost_mode_set_locked(val);
+		err = apu_qos_boost_mode_set_locked(val);
 		mutex_unlock(&apu_qos_boost_mtx);
 	}
 
 out:
 	free_page((unsigned long)buf);
-	return count;
+	return err ? err : count;
 }
 #endif
 

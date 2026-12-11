@@ -1185,6 +1185,9 @@ static void apu_qos_service_apply_locked(void)
 int apu_qos_boost_mode_set_locked(unsigned int mode)
 {
 	lockdep_assert_held(&apu_qos_boost_mtx);
+	/* Without the service CPU holds this mode would only end a full boost. */
+	if (mode == APU_QOS_BOOST_MINIMAL && !apu_qos_service_can_hold())
+		return -EOPNOTSUPP;
 	switch (mode) {
 	case APU_QOS_BOOST_OFF:
 	case APU_QOS_BOOST_MINIMAL:

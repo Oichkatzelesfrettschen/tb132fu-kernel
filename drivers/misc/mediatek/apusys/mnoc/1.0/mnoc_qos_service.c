@@ -11,6 +11,7 @@
  * shallowest idle state and every other CPU keeps its deep states.
  */
 #include <linux/cpu.h>
+#include <linux/cpuhotplug.h>
 #include <linux/cpumask.h>
 #include <linux/device.h>
 #include <linux/err.h>
@@ -24,6 +25,7 @@
 #include <linux/sched/idle.h>
 #include <linux/sched/task.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
 
 #include "apu_qos_service.h"
 #include "mnoc_drv.h"
@@ -64,6 +66,8 @@ static DEFINE_PER_CPU(struct dev_pm_qos_request, apu_qos_service_lat_req);
 static unsigned int apu_qos_service_irq_slots;
 static bool apu_qos_service_steer;
 static bool apu_qos_service_hold;
+/* The dynamic hotplug state of the online callback; 0 while unset. */
+static int apu_qos_service_hp_state;
 
 static void apu_qos_service_steer_task(struct apu_qos_service_task *t,
 				       bool steer)
@@ -159,6 +163,61 @@ static void apu_qos_service_hold_cpus(bool hold)
 	}
 }
 
+/* Places every registered thread and interrupt, or restores them. */
+static void apu_qos_service_place_locked(bool steer)
+{
+	struct apu_qos_service_task *t;
+	struct apu_qos_service_irq *q;
+
+	lockdep_assert_held(&apu_qos_service_mtx);
+	list_for_each_entry(t, &apu_qos_service_tasks, node)
+		apu_qos_service_steer_task(t, steer);
+	list_for_each_entry(q, &apu_qos_service_irqs, node)
+		apu_qos_service_steer_irq(q, steer);
+}
+
+/*
+ * A CPU that goes offline hands its interrupts to every online CPU and frees
+ * the threads bound to it; nothing moves them back when it returns. The work
+ * places them again once a CPU is online.
+ */
+static void apu_qos_service_place_work_func(struct work_struct *work)
+{
+	mutex_lock(&apu_qos_service_mtx);
+	if (apu_qos_service_steer)
+		apu_qos_service_place_locked(true);
+	mutex_unlock(&apu_qos_service_mtx);
+}
+
+static DECLARE_WORK(apu_qos_service_place_work,
+		    apu_qos_service_place_work_func);
+
+static int apu_qos_service_cpu_online(unsigned int cpu)
+{
+	if (cpumask_test_cpu(cpu, &apu_qos_service_cpus))
+		schedule_work(&apu_qos_service_place_work);
+	return 0;
+}
+
+/* True when the minimal mode can hold every service CPU. */
+bool apu_qos_service_can_hold(void)
+{
+	bool ok;
+	int cpu;
+
+	mutex_lock(&apu_qos_service_mtx);
+	ok = !cpumask_empty(&apu_qos_service_cpus);
+	for_each_cpu(cpu, &apu_qos_service_cpus) {
+		struct dev_pm_qos_request *req =
+			&per_cpu(apu_qos_service_lat_req, cpu);
+
+		if (!dev_pm_qos_request_active(req))
+			ok = false;
+	}
+	mutex_unlock(&apu_qos_service_mtx);
+	return ok;
+}
+
 /*
  * Sets the wanted placement and hold. The boost code calls this at every mode
  * and APU power change; a call that changes neither only places threads and
@@ -166,17 +225,11 @@ static void apu_qos_service_hold_cpus(bool hold)
  */
 void apu_qos_service_set(bool steer, bool hold)
 {
-	struct apu_qos_service_task *t;
-	struct apu_qos_service_irq *q;
-
 	mutex_lock(&apu_qos_service_mtx);
 	if (cpumask_empty(&apu_qos_service_cpus))
 		goto out;
 	apu_qos_service_steer = steer;
-	list_for_each_entry(t, &apu_qos_service_tasks, node)
-		apu_qos_service_steer_task(t, steer);
-	list_for_each_entry(q, &apu_qos_service_irqs, node)
-		apu_qos_service_steer_irq(q, steer);
+	apu_qos_service_place_locked(steer);
 	if (hold != apu_qos_service_hold) {
 		apu_qos_service_hold = hold;
 		apu_qos_service_hold_cpus(hold);
@@ -297,21 +350,42 @@ void apu_qos_service_init(void)
 	}
 	for_each_cpu(cpu, &apu_qos_service_cpus) {
 		struct device *dev = get_cpu_device(cpu);
+		struct dev_pm_qos_request *req =
+			&per_cpu(apu_qos_service_lat_req, cpu);
 
+		/* A probe that failed after this point left the request. */
+		if (dev_pm_qos_request_active(req))
+			continue;
 		if (!dev ||
-		    dev_pm_qos_add_request(dev,
-				&per_cpu(apu_qos_service_lat_req, cpu),
-				DEV_PM_QOS_RESUME_LATENCY,
-				PM_QOS_RESUME_LATENCY_NO_CONSTRAINT) < 0)
+		    dev_pm_qos_add_request(dev, req, DEV_PM_QOS_RESUME_LATENCY,
+					   PM_QOS_RESUME_LATENCY_NO_CONSTRAINT) < 0)
 			LOG_ERR("cpu%d latency request failed\n", cpu);
 	}
 	mutex_unlock(&apu_qos_service_mtx);
+
+	/* Outside the mutex: the hotplug core takes its own lock here. */
+	if (apu_qos_service_hp_state <= 0) {
+		int state = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
+						      "apusys/mnoc:online",
+						      apu_qos_service_cpu_online,
+						      NULL);
+
+		if (state < 0)
+			LOG_ERR("hotplug state failed %d\n", state);
+		else
+			apu_qos_service_hp_state = state;
+	}
 }
 
 void apu_qos_service_exit(void)
 {
 	int cpu;
 
+	if (apu_qos_service_hp_state > 0) {
+		cpuhp_remove_state_nocalls(apu_qos_service_hp_state);
+		apu_qos_service_hp_state = 0;
+	}
+	cancel_work_sync(&apu_qos_service_place_work);
 	apu_qos_service_set(false, false);
 	mutex_lock(&apu_qos_service_mtx);
 	for_each_cpu(cpu, &apu_qos_service_cpus) {

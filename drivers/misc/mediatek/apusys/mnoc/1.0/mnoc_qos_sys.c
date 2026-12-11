@@ -42,17 +42,18 @@ static ssize_t mnoc_apu_qos_boost_store(struct kobject *kobj,
 					const char *buf, size_t count)
 {
 	unsigned int val;
+	int err = 0;
 
 	if (kstrtoint(buf, 10, &val) == 0) {
 #if MNOC_QOS_BOOST_ENABLE
 		mutex_lock(&apu_qos_boost_mtx);
-		apu_qos_boost_mode_set_locked(val);
+		err = apu_qos_boost_mode_set_locked(val);
 		mutex_unlock(&apu_qos_boost_mtx);
 #endif
 		LOG_DEBUG("set boost %d\n", val);
 	}
 
-	return count;
+	return err ? err : count;
 }
 
 static const struct kobj_attribute apu_qos_boost_attr =

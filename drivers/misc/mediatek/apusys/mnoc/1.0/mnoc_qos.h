@@ -49,6 +49,7 @@ void apu_qos_boost_end(void);
 void apu_qos_service_init(void);
 void apu_qos_service_exit(void);
 void apu_qos_service_set(bool steer, bool hold);
+bool apu_qos_service_can_hold(void);
 ssize_t apu_qos_service_show(char *buf, size_t size);
 
 #endif

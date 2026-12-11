@@ -66,8 +66,9 @@ static DEFINE_PER_CPU(struct dev_pm_qos_request, apu_qos_service_lat_req);
 static unsigned int apu_qos_service_irq_slots;
 static bool apu_qos_service_steer;
 static bool apu_qos_service_hold;
-/* The dynamic hotplug state of the online callback; 0 while unset. */
-static int apu_qos_service_hp_state;
+/* The dynamic hotplug states of the two callbacks; 0 while unset. */
+static int apu_qos_service_hp_online;
+static int apu_qos_service_hp_dead;
 
 static void apu_qos_service_steer_task(struct apu_qos_service_task *t,
 				       bool steer)
@@ -178,24 +179,26 @@ static void apu_qos_service_place_locked(bool steer)
 
 /*
  * A CPU that goes offline hands its interrupts to every online CPU and frees
- * the threads bound to it; nothing moves them back when it returns. The work
- * places them again once a CPU is online.
+ * the threads bound to it, and nothing moves them back when it returns. After
+ * a CPU came online or died, the work applies the wanted state again: it
+ * places on the service CPUs that are online, or retries a restore that failed
+ * while the saved CPUs were offline.
  */
 static void apu_qos_service_place_work_func(struct work_struct *work)
 {
 	mutex_lock(&apu_qos_service_mtx);
-	if (apu_qos_service_steer)
-		apu_qos_service_place_locked(true);
+	if (!cpumask_empty(&apu_qos_service_cpus))
+		apu_qos_service_place_locked(apu_qos_service_steer);
 	mutex_unlock(&apu_qos_service_mtx);
 }
 
 static DECLARE_WORK(apu_qos_service_place_work,
 		    apu_qos_service_place_work_func);
 
-static int apu_qos_service_cpu_online(unsigned int cpu)
+/* Startup of the online state and teardown of the prepare state (CPU dead). */
+static int apu_qos_service_cpu_changed(unsigned int cpu)
 {
-	if (cpumask_test_cpu(cpu, &apu_qos_service_cpus))
-		schedule_work(&apu_qos_service_place_work);
+	schedule_work(&apu_qos_service_place_work);
 	return 0;
 }
 
@@ -339,7 +342,7 @@ ssize_t apu_qos_service_show(char *buf, size_t size)
 
 void apu_qos_service_init(void)
 {
-	int cpu;
+	int cpu, state;
 
 	mutex_lock(&apu_qos_service_mtx);
 	if (cpulist_parse(APU_QOS_SERVICE_CPULIST, &apu_qos_service_cpus) ||
@@ -364,16 +367,25 @@ void apu_qos_service_init(void)
 	mutex_unlock(&apu_qos_service_mtx);
 
 	/* Outside the mutex: the hotplug core takes its own lock here. */
-	if (apu_qos_service_hp_state <= 0) {
-		int state = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
-						      "apusys/mnoc:online",
-						      apu_qos_service_cpu_online,
-						      NULL);
-
+	if (apu_qos_service_hp_online <= 0) {
+		state = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
+						  "apusys/mnoc:online",
+						  apu_qos_service_cpu_changed,
+						  NULL);
 		if (state < 0)
-			LOG_ERR("hotplug state failed %d\n", state);
+			LOG_ERR("hotplug online state failed %d\n", state);
 		else
-			apu_qos_service_hp_state = state;
+			apu_qos_service_hp_online = state;
+	}
+	/* A prepare state tears down after the CPU is dead. */
+	if (apu_qos_service_hp_dead <= 0) {
+		state = cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN,
+						  "apusys/mnoc:dead", NULL,
+						  apu_qos_service_cpu_changed);
+		if (state < 0)
+			LOG_ERR("hotplug dead state failed %d\n", state);
+		else
+			apu_qos_service_hp_dead = state;
 	}
 }
 
@@ -381,9 +393,13 @@ void apu_qos_service_exit(void)
 {
 	int cpu;
 
-	if (apu_qos_service_hp_state > 0) {
-		cpuhp_remove_state_nocalls(apu_qos_service_hp_state);
-		apu_qos_service_hp_state = 0;
+	if (apu_qos_service_hp_online > 0) {
+		cpuhp_remove_state_nocalls(apu_qos_service_hp_online);
+		apu_qos_service_hp_online = 0;
+	}
+	if (apu_qos_service_hp_dead > 0) {
+		cpuhp_remove_state_nocalls(apu_qos_service_hp_dead);
+		apu_qos_service_hp_dead = 0;
 	}
 	cancel_work_sync(&apu_qos_service_place_work);
 	apu_qos_service_set(false, false);

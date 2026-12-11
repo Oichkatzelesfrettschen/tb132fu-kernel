@@ -20,4 +20,12 @@
 #define MNOC_APU_PWR_CHK (1)
 
 #define APU_QOS_IPUIF_ADJUST
+
+/*
+ * mt6893 builds from this folder (MTK_PLATFORM is mt6885). Its CPUs 4-5 are
+ * the two big cores that core_ctl leaves unisolated at idle.
+ */
+#if defined(CONFIG_MACH_MT6893)
+#define APU_QOS_SERVICE_CPULIST "4-5"
+#endif
 #endif

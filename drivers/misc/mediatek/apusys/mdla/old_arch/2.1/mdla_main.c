@@ -383,7 +383,7 @@ static int mdla_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	/* Probe can fail no more: mdla_remove() removes the entries. */
 	for (core = 0; core < mdla_max_num_core; core++)
-		if (irq_has_action(mdla_irqdesc[core].irq))
+		if (mdla_irqdesc[core].requested)
 			apu_qos_service_add_irq(mdla_irqdesc[core].irq);
 	mdla_smp_deadline_init();
 	dev_info(dev, "%s: done\n", __func__);

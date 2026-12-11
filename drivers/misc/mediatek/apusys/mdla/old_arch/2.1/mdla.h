@@ -268,6 +268,8 @@ struct mdla_dev {
 struct mdla_irq_desc {
 	unsigned int irq;
 	irq_handler_t handler;
+	/* request_irq() succeeded for this driver */
+	bool requested;
 };
 
 struct mdla_reg_ctl {

@@ -237,6 +237,8 @@ int mdla_dts_map(struct platform_device *pdev)
 				return rc;
 			}
 #endif
+		} else {
+			mdla_irqdesc[i].requested = true;
 		}
 		dev_info(dev, "request_irq %d done\n", mdla_irqdesc[i].irq);
 	}

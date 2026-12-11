@@ -164,6 +164,24 @@ static void apu_qos_service_hold_cpus(bool hold)
 	}
 }
 
+/*
+ * Every path that moves a thread or an interrupt takes the hotplug lock before
+ * the mutex, so it runs between CPU transitions: a CPU that is online and not
+ * yet active cannot take a kernel thread with a mask of several CPUs. The
+ * hotplug callbacks only queue work, so they never wait for the mutex.
+ */
+static void apu_qos_service_lock(void)
+{
+	cpus_read_lock();
+	mutex_lock(&apu_qos_service_mtx);
+}
+
+static void apu_qos_service_unlock(void)
+{
+	mutex_unlock(&apu_qos_service_mtx);
+	cpus_read_unlock();
+}
+
 /* Places every registered thread and interrupt, or restores them. */
 static void apu_qos_service_place_locked(bool steer)
 {
@@ -186,17 +204,11 @@ static void apu_qos_service_place_locked(bool steer)
  */
 static void apu_qos_service_place_work_func(struct work_struct *work)
 {
-	/*
-	 * The hotplug lock makes the work wait for the end of the transition
-	 * that queued it: a CPU that is online and not yet active cannot take
-	 * a kernel thread with a mask of several CPUs.
-	 */
-	cpus_read_lock();
-	mutex_lock(&apu_qos_service_mtx);
+	/* The work runs after the transition that queued it. */
+	apu_qos_service_lock();
 	if (!cpumask_empty(&apu_qos_service_cpus))
 		apu_qos_service_place_locked(apu_qos_service_steer);
-	mutex_unlock(&apu_qos_service_mtx);
-	cpus_read_unlock();
+	apu_qos_service_unlock();
 }
 
 static DECLARE_WORK(apu_qos_service_place_work,
@@ -238,7 +250,7 @@ bool apu_qos_service_can_hold(void)
  */
 void apu_qos_service_set(bool steer, bool hold)
 {
-	mutex_lock(&apu_qos_service_mtx);
+	apu_qos_service_lock();
 	if (cpumask_empty(&apu_qos_service_cpus))
 		goto out;
 	apu_qos_service_steer = steer;
@@ -248,7 +260,7 @@ void apu_qos_service_set(bool steer, bool hold)
 		apu_qos_service_hold_cpus(hold);
 	}
 out:
-	mutex_unlock(&apu_qos_service_mtx);
+	apu_qos_service_unlock();
 }
 
 void apu_qos_service_add_task(struct task_struct *task)
@@ -262,18 +274,18 @@ void apu_qos_service_add_task(struct task_struct *task)
 		return;
 	get_task_struct(task);
 	t->task = task;
-	mutex_lock(&apu_qos_service_mtx);
+	apu_qos_service_lock();
 	list_add_tail(&t->node, &apu_qos_service_tasks);
 	if (apu_qos_service_steer)
 		apu_qos_service_steer_task(t, true);
-	mutex_unlock(&apu_qos_service_mtx);
+	apu_qos_service_unlock();
 }
 
 void apu_qos_service_del_task(struct task_struct *task)
 {
 	struct apu_qos_service_task *t;
 
-	mutex_lock(&apu_qos_service_mtx);
+	apu_qos_service_lock();
 	list_for_each_entry(t, &apu_qos_service_tasks, node) {
 		if (t->task != task)
 			continue;
@@ -283,7 +295,7 @@ void apu_qos_service_del_task(struct task_struct *task)
 		kfree(t);
 		break;
 	}
-	mutex_unlock(&apu_qos_service_mtx);
+	apu_qos_service_unlock();
 }
 
 void apu_qos_service_add_irq(unsigned int irq)
@@ -294,19 +306,19 @@ void apu_qos_service_add_irq(unsigned int irq)
 	if (!q)
 		return;
 	q->irq = irq;
-	mutex_lock(&apu_qos_service_mtx);
+	apu_qos_service_lock();
 	q->slot = apu_qos_service_irq_slots++;
 	list_add_tail(&q->node, &apu_qos_service_irqs);
 	if (apu_qos_service_steer)
 		apu_qos_service_steer_irq(q, true);
-	mutex_unlock(&apu_qos_service_mtx);
+	apu_qos_service_unlock();
 }
 
 void apu_qos_service_del_irq(unsigned int irq)
 {
 	struct apu_qos_service_irq *q;
 
-	mutex_lock(&apu_qos_service_mtx);
+	apu_qos_service_lock();
 	list_for_each_entry(q, &apu_qos_service_irqs, node) {
 		if (q->irq != irq)
 			continue;
@@ -315,7 +327,7 @@ void apu_qos_service_del_irq(unsigned int irq)
 		kfree(q);
 		break;
 	}
-	mutex_unlock(&apu_qos_service_mtx);
+	apu_qos_service_unlock();
 }
 
 /* One line for mnoc_apu_qos_service: the CPUs, the wanted state, the counts. */

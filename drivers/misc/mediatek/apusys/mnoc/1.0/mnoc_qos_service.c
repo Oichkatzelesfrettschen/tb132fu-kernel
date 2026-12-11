@@ -186,10 +186,17 @@ static void apu_qos_service_place_locked(bool steer)
  */
 static void apu_qos_service_place_work_func(struct work_struct *work)
 {
+	/*
+	 * The hotplug lock makes the work wait for the end of the transition
+	 * that queued it: a CPU that is online and not yet active cannot take
+	 * a kernel thread with a mask of several CPUs.
+	 */
+	cpus_read_lock();
 	mutex_lock(&apu_qos_service_mtx);
 	if (!cpumask_empty(&apu_qos_service_cpus))
 		apu_qos_service_place_locked(apu_qos_service_steer);
 	mutex_unlock(&apu_qos_service_mtx);
+	cpus_read_unlock();
 }
 
 static DECLARE_WORK(apu_qos_service_place_work,
@@ -202,14 +209,17 @@ static int apu_qos_service_cpu_changed(unsigned int cpu)
 	return 0;
 }
 
-/* True when the minimal mode can hold every service CPU. */
+/*
+ * True when the minimal mode can hold every service CPU and one of them is
+ * online to take the threads and interrupts.
+ */
 bool apu_qos_service_can_hold(void)
 {
 	bool ok;
 	int cpu;
 
 	mutex_lock(&apu_qos_service_mtx);
-	ok = !cpumask_empty(&apu_qos_service_cpus);
+	ok = cpumask_intersects(&apu_qos_service_cpus, cpu_online_mask);
 	for_each_cpu(cpu, &apu_qos_service_cpus) {
 		struct dev_pm_qos_request *req =
 			&per_cpu(apu_qos_service_lat_req, cpu);

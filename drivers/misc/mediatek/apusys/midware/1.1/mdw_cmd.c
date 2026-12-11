@@ -376,10 +376,19 @@ static bool mdw_cmd_is_deadline(struct mdw_apu_sc *sc)
 struct mdw_uid_prio {
 	uid_t uid;
 	uint8_t prio;
+	/* tells this entry from a later one for the same uid */
+	u32 gen;
+	/* commands whose header priority this entry replaced */
+	u64 hits;
 };
 
 static struct mdw_uid_prio mdw_uid_prio_tab[MDW_UID_PRIO_MAX];
 static unsigned int mdw_uid_prio_num;
+static u32 mdw_uid_prio_gen;
+/* advances at each "clear", which starts a new interval of the other count */
+static u32 mdw_uid_prio_clear_gen;
+/* commands created by a uid without an entry */
+static u64 mdw_uid_prio_other;
 static DEFINE_MUTEX(mdw_uid_prio_mtx);
 bool mdw_norm_prio_across_pid;
 
@@ -405,6 +414,8 @@ int mdw_cmd_uid_prio_set(uid_t uid, int prio)
 	} else if (mdw_uid_prio_num < MDW_UID_PRIO_MAX) {
 		mdw_uid_prio_tab[mdw_uid_prio_num].uid = uid;
 		mdw_uid_prio_tab[mdw_uid_prio_num].prio = (uint8_t)prio;
+		mdw_uid_prio_tab[mdw_uid_prio_num].gen = ++mdw_uid_prio_gen;
+		mdw_uid_prio_tab[mdw_uid_prio_num].hits = 0;
 		mdw_uid_prio_num++;
 	} else {
 		ret = -ENOSPC;
@@ -418,6 +429,8 @@ void mdw_cmd_uid_prio_clear(void)
 {
 	mutex_lock(&mdw_uid_prio_mtx);
 	mdw_uid_prio_num = 0;
+	mdw_uid_prio_other = 0;
+	mdw_uid_prio_clear_gen++;
 	mutex_unlock(&mdw_uid_prio_mtx);
 }
 
@@ -436,16 +449,37 @@ int mdw_cmd_uid_prio_show(char *buf, size_t size)
 	return n;
 }
 
-/* Returns the table priority of uid, or -ENOENT. */
-static int mdw_cmd_uid_prio_get(uid_t uid)
+int mdw_cmd_uid_prio_hits_show(char *buf, size_t size)
+{
+	unsigned int i;
+	int n = 0;
+
+	mutex_lock(&mdw_uid_prio_mtx);
+	for (i = 0; i < mdw_uid_prio_num; i++)
+		n += scnprintf(buf + n, size - n, "%u %llu\n",
+			       mdw_uid_prio_tab[i].uid,
+			       mdw_uid_prio_tab[i].hits);
+	n += scnprintf(buf + n, size - n, "other %llu\n", mdw_uid_prio_other);
+	mutex_unlock(&mdw_uid_prio_mtx);
+
+	return n;
+}
+
+/*
+ * Returns the table priority of uid and stores the entry's generation in
+ * gen, or returns -ENOENT and stores the clear generation.
+ */
+static int mdw_cmd_uid_prio_get(uid_t uid, u32 *gen)
 {
 	unsigned int i;
 	int prio = -ENOENT;
 
 	mutex_lock(&mdw_uid_prio_mtx);
+	*gen = mdw_uid_prio_clear_gen;
 	for (i = 0; i < mdw_uid_prio_num; i++) {
 		if (mdw_uid_prio_tab[i].uid == uid) {
 			prio = mdw_uid_prio_tab[i].prio;
+			*gen = mdw_uid_prio_tab[i].gen;
 			break;
 		}
 	}
@@ -454,10 +488,38 @@ static int mdw_cmd_uid_prio_get(uid_t uid)
 	return prio;
 }
 
+/*
+ * Counts one accepted command: under the table entry that replaced its
+ * header priority when that entry still exists, under the uids without an
+ * entry when nothing replaced it and no "clear" came since the lookup. The
+ * caller keeps c alive.
+ */
+void mdw_cmd_uid_prio_count(struct mdw_apu_cmd *c)
+{
+	unsigned int i;
+
+	mutex_lock(&mdw_uid_prio_mtx);
+	if (!c->prio_replaced) {
+		if (c->prio_gen == mdw_uid_prio_clear_gen)
+			mdw_uid_prio_other++;
+	} else {
+		for (i = 0; i < mdw_uid_prio_num; i++) {
+			if (mdw_uid_prio_tab[i].uid == c->prio_uid) {
+				if (mdw_uid_prio_tab[i].gen == c->prio_gen)
+					mdw_uid_prio_tab[i].hits++;
+				break;
+			}
+		}
+	}
+	mutex_unlock(&mdw_uid_prio_mtx);
+}
+
 static struct mdw_apu_cmd *mdw_cmd_create_cmd(int fd,
 	uint32_t size, uint32_t ofs, struct mdw_usr *u)
 {
 	struct mdw_apu_cmd *c;
+	uid_t uid;
+	u32 gen = 0;
 	int prio;
 
 	if (ofs + sizeof(struct apu_cmd_hdr) > size) {
@@ -505,9 +567,13 @@ static struct mdw_apu_cmd *mdw_cmd_create_cmd(int fd,
 	 * the ioctl context of the submitting process, and c->hdr is the
 	 * kernel copy, so every later reader sees the table value.
 	 */
-	prio = mdw_cmd_uid_prio_get(from_kuid(&init_user_ns, current_uid()));
+	uid = from_kuid(&init_user_ns, current_uid());
+	prio = mdw_cmd_uid_prio_get(uid, &gen);
 	if (prio >= 0)
 		c->hdr->priority = (unsigned char)prio;
+	c->prio_uid = uid;
+	c->prio_gen = gen;
+	c->prio_replaced = prio >= 0;
 
 	if (mdw_cmd_parse_flags(c))
 		goto fail_parse_flags;

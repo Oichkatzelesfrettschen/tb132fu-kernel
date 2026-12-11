@@ -22,10 +22,13 @@
  * serve the process holding the lowest priority number first.
  */
 #define MDW_UID_PRIO_MAX 64
+struct mdw_apu_cmd;
 extern bool mdw_norm_prio_across_pid;
 int mdw_cmd_uid_prio_set(uid_t uid, int prio);
 void mdw_cmd_uid_prio_clear(void);
 int mdw_cmd_uid_prio_show(char *buf, size_t size);
+int mdw_cmd_uid_prio_hits_show(char *buf, size_t size);
+void mdw_cmd_uid_prio_count(struct mdw_apu_cmd *c);
 
 enum {
 	MDW_CMD_STATE_NORMAL,
@@ -67,6 +70,15 @@ struct mdw_apu_cmd {
 	struct mdw_usr *usr; // usr
 	struct mutex mtx;
 	struct completion cmplt;
+
+	/*
+	 * uid priority table lookup at creation: the entry that replaced the
+	 * header priority (uid and entry generation), or a miss (clear
+	 * generation)
+	 */
+	uid_t prio_uid;
+	u32 prio_gen;
+	bool prio_replaced;
 
 	/* perf info */
 	struct timespec ts_create;

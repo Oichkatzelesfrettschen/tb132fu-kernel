@@ -876,6 +876,11 @@ int mdw_usr_run_cmd_async(struct mdw_usr *u, struct apusys_ioctl_cmd *in)
 		mutex_unlock(&u->mtx);
 		goto parse_cmd_fail;
 	}
+	/*
+	 * Counted once accepted, past every check that rejects a submission,
+	 * and before the unlock lets a waiter on this file free the command.
+	 */
+	mdw_cmd_uid_prio_count(c);
 	mutex_unlock(&u->mtx);
 
 	mdw_flw_debug("cmd id(0x%llx/0x%llx/%d)\n",

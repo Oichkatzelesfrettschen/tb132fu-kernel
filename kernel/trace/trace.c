@@ -825,6 +825,8 @@ __buffer_unlock_commit(struct ring_buffer *buffer, struct ring_buffer_event *eve
 		ring_buffer_write(buffer, event->array[0], &event->array[1]);
 		/* Release the temp buffer */
 		this_cpu_dec(trace_buffered_event_cnt);
+		/* ring_buffer_unlock_commit() enables preemption */
+		preempt_enable_notrace();
 	} else
 		ring_buffer_unlock_commit(buffer, event);
 }
@@ -2324,16 +2326,28 @@ trace_event_buffer_lock_reserve(struct ring_buffer **current_rb,
 	*current_rb = trace_file->tr->trace_buffer.buffer;
 
 	if (!ring_buffer_time_stamp_abs(*current_rb) && (trace_file->flags &
-	     (EVENT_FILE_FL_SOFT_DISABLED | EVENT_FILE_FL_FILTERED)) &&
-	    (entry = this_cpu_read(trace_buffered_event))) {
-		/* Try to use the per cpu buffer first */
-		val = this_cpu_inc_return(trace_buffered_event_cnt);
-		if ((len < (PAGE_SIZE - sizeof(*entry) - sizeof(entry->array[0]))) && val == 1) {
-			trace_event_setup(entry, type, flags, pc);
-			entry->array[0] = len;
-			return entry;
+	     (EVENT_FILE_FL_SOFT_DISABLED | EVENT_FILE_FL_FILTERED))) {
+		/*
+		 * The per cpu buffer and its use count belong to this CPU
+		 * until the commit or the discard releases them, so the
+		 * caller must stay on this CPU.
+		 */
+		preempt_disable_notrace();
+		entry = __this_cpu_read(trace_buffered_event);
+		if (entry) {
+			/* Try to use the per cpu buffer first */
+			val = this_cpu_inc_return(trace_buffered_event_cnt);
+			if (val == 1 && len < (PAGE_SIZE - sizeof(*entry) -
+					       sizeof(entry->array[0]))) {
+				trace_event_setup(entry, type, flags, pc);
+				entry->array[0] = len;
+				/* Return with preemption disabled */
+				return entry;
+			}
+			this_cpu_dec(trace_buffered_event_cnt);
 		}
-		this_cpu_dec(trace_buffered_event_cnt);
+		/* __trace_buffer_lock_reserve() disables preemption */
+		preempt_enable_notrace();
 	}
 
 	entry = __trace_buffer_lock_reserve(*current_rb,

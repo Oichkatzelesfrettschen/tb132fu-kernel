@@ -14,7 +14,6 @@ extern unsigned int cnt_start, cnt_suspend, cnt_end, cnt_work_func;
 
 #if MNOC_QOS_BOOST_ENABLE
 extern bool apu_qos_boost_flag;
-extern bool apu_qos_boost_skip_vcore;
 extern bool apu_qos_boost_mdla_auto;
 extern bool apu_qos_boost_auto_held;
 void apu_qos_boost_mdla_auto_apply_locked(void);

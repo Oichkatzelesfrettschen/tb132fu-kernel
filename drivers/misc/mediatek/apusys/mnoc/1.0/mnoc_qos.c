@@ -159,8 +159,6 @@ static bool qos_timer_exist;
 
 #if MNOC_QOS_BOOST_ENABLE
 bool apu_qos_boost_flag;
-/* Set through mnoc_apu_qos_boost_novcore: the boost leaves the APU vcore OPP alone. */
-bool apu_qos_boost_skip_vcore;
 static bool apu_qos_boost_vcore_raised;
 /*
  * MDLA auto-boost (T94), opt-in through mnoc_apu_qos_boost_mdla_auto: the
@@ -1107,7 +1105,6 @@ void apu_qos_boost_mdla_auto_apply_locked(void)
 		 */
 		cancel_delayed_work(&apu_qos_boost_mdla_release_work);
 		if (!apu_qos_boost_flag) {
-			apu_qos_boost_skip_vcore = false;
 			apu_qos_boost_flag = true;
 			apu_qos_boost_auto_held = true;
 			apu_qos_boost_start();
@@ -1179,11 +1176,8 @@ void apu_qos_boost_start(void)
 			pm_qos_update_request(&apu_qos_cpu_dma_req, 2);
 		}
 #ifdef APU_QOS_IPUIF_ADJUST
-		/*
-		 * Separate from the DDR request, so a switch from the no-vcore
-		 * boost to the full boost applies the vcore step.
-		 */
-		if (!apu_qos_boost_skip_vcore && !apu_qos_boost_vcore_raised) {
+		/* The flag keeps the bandwidth work from moving the OPP the boost holds. */
+		if (!apu_qos_boost_vcore_raised) {
 			apu_bw_vcore_opp = 2;
 			apu_qos_set_vcore(vcore_opp_map[apu_bw_vcore_opp]);
 			apu_qos_boost_vcore_raised = true;
@@ -1253,7 +1247,6 @@ void apu_qos_counter_init(struct device *dev)
 	apu_qos_boost_flag = false;
 	apusys_on_flag = false;
 	/* a rebind starts from no boost owner and no MDLA count */
-	apu_qos_boost_skip_vcore = false;
 	apu_qos_boost_vcore_raised = false;
 	apu_qos_boost_mdla_auto = false;
 	apu_qos_boost_auto_held = false;

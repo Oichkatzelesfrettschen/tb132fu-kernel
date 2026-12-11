@@ -959,7 +959,6 @@ int vpu_init_dev_hw(struct platform_device *pdev, struct vpu_device *vd)
 			__func__, vd->name, ret);
 		goto out;
 	}
-	apu_qos_service_add_irq(vd->irq_num);
 
 	mutex_init(&vd->lock);
 	spin_lock_init(&vd->reg_lock);

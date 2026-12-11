@@ -321,6 +321,7 @@ static int mdla_probe(struct platform_device *pdev)
 	u32 preempt_level_support = PRIORITY_LEVEL;
 	int i;
 #endif
+	u32 core;
 
 	if (!apusys_power_check())
 		return 0;
@@ -380,6 +381,10 @@ static int mdla_probe(struct platform_device *pdev)
 
 	if (mdla_scheduler_init(&pdev->dev) < 0)
 		return -ENOMEM;
+	/* Probe can fail no more: mdla_remove() removes the entries. */
+	for (core = 0; core < mdla_max_num_core; core++)
+		if (irq_has_action(mdla_irqdesc[core].irq))
+			apu_qos_service_add_irq(mdla_irqdesc[core].irq);
 	mdla_smp_deadline_init();
 	dev_info(dev, "%s: done\n", __func__);
 

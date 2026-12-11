@@ -170,6 +170,20 @@ static ssize_t uid_prio_store(struct device *dev,
 static struct device_attribute dev_attr_uid_prio =
 	__ATTR(uid_prio, 0660, uid_prio_show, uid_prio_store);
 
+/*
+ * sched/uid_prio_hits: one "UID COUNT" line per table entry, the commands
+ * whose header priority the entry replaced since the entry was created, then
+ * "other COUNT", the commands created by a uid without an entry since boot
+ * or the last "clear". A priority update keeps an entry's count.
+ */
+static ssize_t uid_prio_hits_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	return mdw_cmd_uid_prio_hits_show(buf, PAGE_SIZE);
+}
+static struct device_attribute dev_attr_uid_prio_hits =
+	__ATTR(uid_prio_hits, 0440, uid_prio_hits_show, NULL);
+
 /* sched/prio_across_pid: 1 serves the process with the lowest priority first. */
 static ssize_t prio_across_pid_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
@@ -195,6 +209,7 @@ static struct device_attribute dev_attr_prio_across_pid =
 static struct attribute *mdw_sched_attrs[] = {
 	&dev_attr_policy.attr,
 	&dev_attr_uid_prio.attr,
+	&dev_attr_uid_prio_hits.attr,
 	&dev_attr_prio_across_pid.attr,
 	NULL,
 };

@@ -5,10 +5,10 @@
  * One inference crosses up to three idle exits: the CPU that takes the
  * completion interrupt, the CPU that runs the device thread, and the CPU of
  * the caller. While a boost mode is set, the registered threads and interrupts
- * run on the service CPUs, which puts the first two exits on the same pair of
- * CPUs. The minimal mode bounds the resume latency of that pair while the APU
- * is powered, so both stay in their shallowest idle state and every other CPU
- * keeps its deep states.
+ * run on the service CPUs, each interrupt on one of them, which puts the first
+ * two exits on the same pair of CPUs. The minimal mode bounds the resume
+ * latency of that pair while the APU is powered, so both stay in their
+ * shallowest idle state and every other CPU keeps its deep states.
  */
 #include <linux/cpu.h>
 #include <linux/cpumask.h>
@@ -47,6 +47,10 @@ struct apu_qos_service_task {
 struct apu_qos_service_irq {
 	struct list_head node;
 	unsigned int irq;
+	/* Registration ordinal: selects the service CPU of this interrupt. */
+	unsigned int slot;
+	/* The service CPU of the last placement; valid while steered. */
+	unsigned int target;
 	struct cpumask saved;
 	bool steered;
 };
@@ -57,6 +61,7 @@ static LIST_HEAD(apu_qos_service_tasks);
 static LIST_HEAD(apu_qos_service_irqs);
 static struct cpumask apu_qos_service_cpus;
 static DEFINE_PER_CPU(struct dev_pm_qos_request, apu_qos_service_lat_req);
+static unsigned int apu_qos_service_irq_slots;
 static bool apu_qos_service_steer;
 static bool apu_qos_service_hold;
 
@@ -73,29 +78,61 @@ static void apu_qos_service_steer_task(struct apu_qos_service_task *t,
 			return;
 		t->steered = true;
 	} else if (t->steered) {
-		if (set_cpus_allowed_ptr(t->task, &t->saved))
+		/* A failed restore keeps the saved mask for the next call. */
+		if (set_cpus_allowed_ptr(t->task, &t->saved)) {
 			LOG_ERR("restore affinity of %s failed\n", t->task->comm);
+			return;
+		}
 		t->steered = false;
 	}
+}
+
+/*
+ * The interrupt controller delivers a shared interrupt to one CPU or to any
+ * CPU: with MTK_GIC_TARGET_ALL an affinity mask of several CPUs selects every
+ * CPU. Each interrupt therefore gets one online service CPU, chosen by its
+ * registration ordinal.
+ */
+static unsigned int apu_qos_service_irq_cpu(unsigned int slot)
+{
+	unsigned int cpu, nth = 0, online = 0;
+
+	for_each_cpu_and(cpu, &apu_qos_service_cpus, cpu_online_mask)
+		online++;
+	if (!online)
+		return nr_cpu_ids;
+	slot %= online;
+	for_each_cpu_and(cpu, &apu_qos_service_cpus, cpu_online_mask)
+		if (nth++ == slot)
+			return cpu;
+	return nr_cpu_ids;
 }
 
 static void apu_qos_service_steer_irq(struct apu_qos_service_irq *q,
 				      bool steer)
 {
 	const struct cpumask *cur = irq_get_affinity_mask(q->irq);
+	unsigned int cpu;
 
 	if (!cur)
 		return;
 	if (steer) {
+		cpu = apu_qos_service_irq_cpu(q->slot);
+		if (cpu >= nr_cpu_ids)
+			return;
 		if (!q->steered)
 			cpumask_copy(&q->saved, cur);
-		if (!cpumask_equal(cur, &apu_qos_service_cpus) &&
-		    irq_set_affinity(q->irq, &apu_qos_service_cpus))
+		if (!cpumask_equal(cur, cpumask_of(cpu)) &&
+		    irq_set_affinity(q->irq, cpumask_of(cpu)))
 			return;
+		q->target = cpu;
 		q->steered = true;
 	} else if (q->steered) {
-		if (irq_set_affinity(q->irq, &q->saved))
+		/* A failed restore keeps the saved mask for the next call. */
+		if (irq_set_affinity(q->irq, &q->saved)) {
 			LOG_ERR("restore affinity of irq %u failed\n", q->irq);
+			return;
+		}
 		q->steered = false;
 	}
 }
@@ -192,6 +229,7 @@ void apu_qos_service_add_irq(unsigned int irq)
 		return;
 	q->irq = irq;
 	mutex_lock(&apu_qos_service_mtx);
+	q->slot = apu_qos_service_irq_slots++;
 	list_add_tail(&q->node, &apu_qos_service_irqs);
 	if (apu_qos_service_steer)
 		apu_qos_service_steer_irq(q, true);
@@ -234,7 +272,7 @@ ssize_t apu_qos_service_show(char *buf, size_t size)
 
 		irqs++;
 		if (q->steered && cur &&
-		    cpumask_equal(cur, &apu_qos_service_cpus))
+		    cpumask_equal(cur, cpumask_of(q->target)))
 			irqs_steered++;
 	}
 	ret = scnprintf(buf, size,

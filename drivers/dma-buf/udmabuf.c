@@ -266,7 +266,11 @@ static long udmabuf_create(struct miscdevice *device,
 			}
 			ubuf->pages[pgbuf++] = page;
 		}
-		ubuf->memfds[ubuf->nr_memfds++] = memfd;
+		/* An entry of no pages leaves nothing mapped behind its memfd. */
+		if (pgcnt)
+			ubuf->memfds[ubuf->nr_memfds++] = memfd;
+		else
+			fput(memfd);
 		memfd = NULL;
 	}
 

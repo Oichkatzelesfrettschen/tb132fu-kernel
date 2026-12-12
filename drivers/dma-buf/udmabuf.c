@@ -36,9 +36,13 @@ static vm_fault_t udmabuf_vm_fault(struct vm_fault *vmf)
 
 	if (pgoff >= ubuf->pagecount)
 		return VM_FAULT_SIGBUS;
-	vmf->page = ubuf->pages[pgoff];
-	get_page(vmf->page);
-	return 0;
+	/*
+	 * Map by PFN: a page that this mapping entered into the reverse map would
+	 * count as mapped when the memfd behind it is evicted, and truncation would
+	 * report it as a bad page cache page. The buffer's own page references keep
+	 * the pages alive for the life of the dma-buf.
+	 */
+	return vmf_insert_pfn(vma, vmf->address, page_to_pfn(ubuf->pages[pgoff]));
 }
 
 static const struct vm_operations_struct udmabuf_vm_ops = {
@@ -54,6 +58,7 @@ static int mmap_udmabuf(struct dma_buf *buf, struct vm_area_struct *vma)
 
 	vma->vm_ops = &udmabuf_vm_ops;
 	vma->vm_private_data = ubuf;
+	vma->vm_flags |= VM_PFNMAP | VM_DONTEXPAND | VM_DONTDUMP;
 	return 0;
 }
 

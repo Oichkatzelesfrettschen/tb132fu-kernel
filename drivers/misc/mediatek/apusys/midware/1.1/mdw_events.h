@@ -89,8 +89,10 @@ TRACE_EVENT(mdw_cmd,
 
 /*
  * mdw_sc follows one subcommand through the midware scheduler: insert
- * (arg: bit 0 front, bit 1 deadline queue), pop (arg: 1 from the
- * deadline queue) and dispatch (arg: return value).
+ * (arg: bit 0 requeue after a failed dispatch, which the normal queue
+ * places at its front and the deadline queue orders by deadline; bit 1
+ * deadline queue), pop (arg: 1 from the deadline queue) and dispatch
+ * (arg: return value).
  */
 TRACE_EVENT(mdw_sc,
 	TP_PROTO(uint32_t op, pid_t pid, pid_t tgid, uint64_t kid, int idx,

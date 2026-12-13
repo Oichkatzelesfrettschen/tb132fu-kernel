@@ -113,13 +113,17 @@ static int mdw_queue_norm_task_end(struct mdw_apu_sc *sc, void *q)
 }
 
 /*
- * Picks the queue ticket to serve. By default the oldest ticket, which
- * round-robins processes. With mdw_norm_prio_across_pid set, the oldest
- * ticket among the processes whose best queued priority number is lowest,
- * so round-robin holds among processes at the same level. The best level
- * comes from the process list (one entry per process), and the ticket walk
- * stops at the first ticket of that level, so a backlog at one level drains
- * in linear time.
+ * Picks the queue ticket to serve. Each submitting process (the tgid
+ * recorded when its command is created; the runtime leaves the header
+ * pid at 0) owns one entry, and each queued subcommand holds one ticket.
+ * By default the oldest ticket, so processes are served in submission
+ * order and alternate while each keeps one subcommand queued. With
+ * mdw_norm_prio_across_pid set, the oldest ticket among the processes
+ * whose best queued priority number is lowest, so submission order holds
+ * among processes at the same level. The best level comes from the
+ * process list (one entry per process), and the ticket walk stops at the
+ * first ticket of that level, so a backlog at one level drains in linear
+ * time.
  */
 static struct mdw_pid_item *mdw_queue_norm_pick(struct mdw_queue_norm *nq)
 {
@@ -224,7 +228,7 @@ static int mdw_queue_norm_insert(struct mdw_apu_sc *sc, void *q, int is_front)
 	prio = (int)sc->parent->hdr->priority;
 
 	/* find mdw_pid struct from nq's pid list */
-	p = mdw_queue_norm_pid_get(nq, sc->parent->hdr->pid);
+	p = mdw_queue_norm_pid_get(nq, sc->parent->tgid);
 	if (!p) {
 		ret = -EINVAL;
 		goto fail_get_pid;
@@ -296,7 +300,7 @@ static int mdw_queue_norm_delete(struct mdw_apu_sc *sc, void *q)
 
 	mutex_lock(&nq->mtx);
 	/* get pid by sc's pid */
-	p = mdw_queue_norm_pid_get(nq, sc->parent->hdr->pid);
+	p = mdw_queue_norm_pid_get(nq, sc->parent->tgid);
 	if (!p) {
 		ret = -ENODATA;
 		goto out;

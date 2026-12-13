@@ -26,6 +26,14 @@ struct udmabuf {
 	struct page **pages;
 	struct sg_table *sg;
 	struct miscdevice *device;
+	/*
+	 * The memfds behind the pages. A mapping of the buffer maps those pages
+	 * through the reverse map; holding the memfds here keeps their inodes
+	 * from eviction, which would truncate pages that a mapping still maps.
+	 * Every mapping holds the buffer, so the memfds go after the last one.
+	 */
+	struct file **memfds;
+	u32 nr_memfds;
 };
 
 static vm_fault_t udmabuf_vm_fault(struct vm_fault *vmf)
@@ -115,6 +123,9 @@ static void release_udmabuf(struct dma_buf *buf)
 
 	for (pg = 0; pg < ubuf->pagecount; pg++)
 		put_page(ubuf->pages[pg]);
+	while (ubuf->nr_memfds > 0)
+		fput(ubuf->memfds[--ubuf->nr_memfds]);
+	kfree(ubuf->memfds);
 	kfree(ubuf->pages);
 	kfree(ubuf);
 }
@@ -223,6 +234,11 @@ static long udmabuf_create(struct miscdevice *device,
 		ret = -ENOMEM;
 		goto err;
 	}
+	ubuf->memfds = kcalloc(head->count, sizeof(*ubuf->memfds), GFP_KERNEL);
+	if (!ubuf->memfds) {
+		ret = -ENOMEM;
+		goto err;
+	}
 
 	pgbuf = 0;
 	for (i = 0; i < head->count; i++) {
@@ -250,7 +266,11 @@ static long udmabuf_create(struct miscdevice *device,
 			}
 			ubuf->pages[pgbuf++] = page;
 		}
-		fput(memfd);
+		/* An entry of no pages leaves nothing mapped behind its memfd. */
+		if (pgcnt)
+			ubuf->memfds[ubuf->nr_memfds++] = memfd;
+		else
+			fput(memfd);
 		memfd = NULL;
 	}
 
@@ -279,6 +299,9 @@ err:
 		put_page(ubuf->pages[--pgbuf]);
 	if (memfd)
 		fput(memfd);
+	while (ubuf->nr_memfds > 0)
+		fput(ubuf->memfds[--ubuf->nr_memfds]);
+	kfree(ubuf->memfds);
 	kfree(ubuf->pages);
 	kfree(ubuf);
 	return ret;

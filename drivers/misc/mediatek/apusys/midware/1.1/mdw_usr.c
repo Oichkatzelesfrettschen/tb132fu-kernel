@@ -860,8 +860,9 @@ int mdw_usr_run_cmd_async(struct mdw_usr *u, struct apusys_ioctl_cmd *in)
 		ret = -EINVAL;
 		goto create_cmd_fail;
 	}
-	c->pid = u->pid;
-	c->tgid = u->tgid;
+	/* the submitter; a process can run commands on an inherited descriptor */
+	c->pid = current->pid;
+	c->tgid = current->tgid;
 	c->usr = u;
 
 	ret = mdw_usr_par_apu_cmd(c);

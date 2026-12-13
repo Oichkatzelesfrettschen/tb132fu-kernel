@@ -18,6 +18,7 @@
 #include "mdw_rsc.h"
 #include "mdw_queue.h"
 
+#include "mdw_events.h"
 #define CREATE_TRACE_POINTS
 #include "apu_sched_events.h"
 
@@ -169,6 +170,9 @@ static struct mdw_apu_sc *mdw_queue_deadline_pop(void *q)
 	if (entry) {
 		atomic_dec(&root->cnt);
 		mdw_rsc_update_avl_bmp(entry->type);
+		trace_mdw_sc(MDW_SC_TRACE_POP, entry->parent->pid,
+			entry->parent->tgid, entry->parent->kid, entry->idx,
+			entry->parent->hdr->priority, 1);
 	}
 	mutex_unlock(&root->lock);
 
@@ -199,6 +203,9 @@ static int mdw_queue_deadline_insert(struct mdw_apu_sc *sc,
 	rb_insert_color_cached(&sc->node, &root->root, leftmost);
 	atomic_inc(&root->cnt);
 	mdw_rsc_update_avl_bmp(sc->type);
+	trace_mdw_sc(MDW_SC_TRACE_INSERT, sc->parent->pid, sc->parent->tgid,
+		sc->parent->kid, sc->idx, sc->parent->hdr->priority,
+		(is_front ? 1 : 0) | 2);
 	mutex_unlock(&root->lock);
 
 	return 0;

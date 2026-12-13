@@ -17,7 +17,6 @@
 #include "mdw_cmd.h"
 #include "mdw_rsc.h"
 #include "mdw_queue.h"
-#include "mdw_events.h"
 
 #define MAX_BOOST (100)
 
@@ -115,13 +114,8 @@ struct mdw_apu_sc *mdw_queue_pop(int type)
 	else
 		sc = mq->norm.ops.pop(&mq->norm);
 
-	if (sc) {
+	if (sc)
 		getnstimeofday(&sc->ts_deque);
-		trace_mdw_sc(MDW_SC_TRACE_POP, sc->parent->pid,
-			sc->parent->tgid, sc->parent->kid, sc->idx,
-			sc->parent->hdr->priority,
-			cmd_parser->is_deadline(sc) ? 1 : 0);
-	}
 
 	return sc;
 }
@@ -137,10 +131,6 @@ int mdw_queue_insert(struct mdw_apu_sc *sc, int is_front)
 	mq = mdw_rsc_get_queue(sc->type);
 	if (!mq)
 		return -ENODEV;
-
-	trace_mdw_sc(MDW_SC_TRACE_INSERT, sc->parent->pid, sc->parent->tgid,
-		sc->parent->kid, sc->idx, sc->parent->hdr->priority,
-		(is_front ? 1 : 0) | (cmd_parser->is_deadline(sc) ? 2 : 0));
 
 	if (cmd_parser->is_deadline(sc))
 		return mq->deadline.ops.insert(sc, &mq->deadline, is_front);

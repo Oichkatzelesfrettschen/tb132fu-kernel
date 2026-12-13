@@ -418,6 +418,10 @@ static int mdw_sched_routine(void *arg)
 	struct mdw_apu_sc *sc = NULL;
 	uint64_t bmp = 0;
 	int t = 0;
+	pid_t t_pid, t_tgid;
+	uint64_t t_kid;
+	int t_idx;
+	uint32_t t_prio;
 
 	mdw_flw_debug("\n");
 
@@ -452,8 +456,15 @@ static int mdw_sched_routine(void *arg)
 		mdw_flw_debug("pop sc(0x%llx-#%d/%d/%llu)\n",
 			sc->parent->kid, sc->idx, sc->type, sc->period);
 
-		/* dispatch cmd */
+		/* dispatch cmd; trace from copies, the sc belongs to its device after a dispatch */
+		t_pid = sc->parent->pid;
+		t_tgid = sc->parent->tgid;
+		t_kid = sc->parent->kid;
+		t_idx = sc->idx;
+		t_prio = sc->parent->hdr->priority;
 		ret = mdw_sched_dispatch(sc);
+		trace_mdw_sc(MDW_SC_TRACE_DISPATCH, t_pid, t_tgid, t_kid, t_idx,
+			t_prio, ret);
 		if (ret) {
 			mdw_flw_debug("sc(0x%llx-#%d) dispatch fail",
 				sc->parent->kid, sc->idx);

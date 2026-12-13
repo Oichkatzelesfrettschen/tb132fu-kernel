@@ -17,6 +17,7 @@
 #include "mdw_cmd.h"
 #include "mdw_rsc.h"
 #include "mdw_queue.h"
+#include "mdw_events.h"
 
 
 struct mdw_pid {
@@ -195,6 +196,10 @@ static struct mdw_apu_sc *mdw_queue_norm_pop(void *q)
 	/* update mdw q's bitmap */
 	mdw_rsc_update_avl_bmp(sc->type);
 
+	/* under the queue lock, so the pop orders after its insert */
+	trace_mdw_sc(MDW_SC_TRACE_POP, sc->parent->pid, sc->parent->tgid,
+		sc->parent->kid, sc->idx, prio, 0);
+
 	goto out;
 
 fail_get_sc:
@@ -258,6 +263,10 @@ static int mdw_queue_norm_insert(struct mdw_apu_sc *sc, void *q, int is_front)
 
 	/* update mdw q's bitmap */
 	mdw_rsc_update_avl_bmp(sc->type);
+
+	/* after the insert succeeds, under the queue lock */
+	trace_mdw_sc(MDW_SC_TRACE_INSERT, sc->parent->pid, sc->parent->tgid,
+		sc->parent->kid, sc->idx, prio, is_front ? 1 : 0);
 
 	goto out;
 

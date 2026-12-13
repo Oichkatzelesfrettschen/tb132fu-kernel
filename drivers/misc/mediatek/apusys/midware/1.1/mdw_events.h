@@ -55,10 +55,10 @@ TRACE_EVENT(mdw_cmd,
 			"%s", dev_name) < 0)
 			return;
 		__entry->multi_info = multi_info;
-		__entry->multi_info = exec_info;
-		__entry->multi_info = tcm_info;
+		__entry->exec_info = exec_info;
+		__entry->tcm_info = tcm_info;
 		__entry->boost = boost;
-		__entry->done = ip_time;
+		__entry->ip_time = ip_time;
 		__entry->ret = ret;
 	),
 	TP_printk(
@@ -78,6 +78,50 @@ TRACE_EVENT(mdw_cmd,
 	)
 );
 #undef MDW_TAG_CMD_PRINT
+
+#ifndef MDW_SC_TRACE_OPS
+#define MDW_SC_TRACE_OPS
+/* mdw_sc op values: queue insert, queue pop, dispatch result */
+#define MDW_SC_TRACE_INSERT 0
+#define MDW_SC_TRACE_POP 1
+#define MDW_SC_TRACE_DISPATCH 2
+#endif
+
+/*
+ * mdw_sc follows one subcommand through the midware scheduler: insert
+ * (arg: bit 0 requeue after a failed dispatch, which the normal queue
+ * places at its front and the deadline queue orders by deadline; bit 1
+ * deadline queue), pop (arg: 1 from the deadline queue) and dispatch
+ * (arg: return value).
+ */
+TRACE_EVENT(mdw_sc,
+	TP_PROTO(uint32_t op, pid_t pid, pid_t tgid, uint64_t kid, int idx,
+		uint32_t prio, int arg),
+	TP_ARGS(op, pid, tgid, kid, idx, prio, arg),
+	TP_STRUCT__entry(
+		__field(uint32_t, op)
+		__field(pid_t, pid)
+		__field(pid_t, tgid)
+		__field(uint64_t, kid)
+		__field(int, idx)
+		__field(uint32_t, prio)
+		__field(int, arg)
+	),
+	TP_fast_assign(
+		__entry->op = op;
+		__entry->pid = pid;
+		__entry->tgid = tgid;
+		__entry->kid = kid;
+		__entry->idx = idx;
+		__entry->prio = prio;
+		__entry->arg = arg;
+	),
+	TP_printk("%s,pid=%d,tgid=%d,kid=0x%llx,idx=%d,prio=%u,arg=%d",
+		__entry->op == MDW_SC_TRACE_INSERT ? "insert" :
+		__entry->op == MDW_SC_TRACE_POP ? "pop" : "dispatch",
+		__entry->pid, __entry->tgid, __entry->kid, __entry->idx,
+		__entry->prio, __entry->arg)
+);
 
 #endif /* #if !defined(_MDW_EVENTS_H__) || defined(TRACE_HEADER_MULTI_READ) */
 

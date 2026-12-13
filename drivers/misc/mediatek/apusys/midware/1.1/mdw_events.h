@@ -55,10 +55,10 @@ TRACE_EVENT(mdw_cmd,
 			"%s", dev_name) < 0)
 			return;
 		__entry->multi_info = multi_info;
-		__entry->multi_info = exec_info;
-		__entry->multi_info = tcm_info;
+		__entry->exec_info = exec_info;
+		__entry->tcm_info = tcm_info;
 		__entry->boost = boost;
-		__entry->done = ip_time;
+		__entry->ip_time = ip_time;
 		__entry->ret = ret;
 	),
 	TP_printk(
